@@ -1,0 +1,112 @@
+package sinty.matrix.daemon
+
+import sinty.matrix.protocol
+
+extern c fn logText() *u8 as sinty_matrix_daemon_log_text
+extern c fn writeLog(line *const u8, kernel bool) void as sinty_matrix_daemon_log_line
+
+fn finishLog(line *u8, end *u8, kernel bool) void {
+    // SAFETY: end is inside the buffer and line stays live through the write.
+    unsafe {
+        *end = 0
+        writeLog(line, kernel)
+    }
+}
+
+fn bootLogPath(path *const u8, code i32) void {
+    // SAFETY: both texts are terminated and the combined length is checked before copying.
+    unsafe {
+        var reason = errorName(code)
+        if code == 4 { reason = cString("cannot read") }
+        const prefix = cString("sinty-matrixd: ")
+        const size = textSize(prefix) + textSize(path) + textSize(reason) + 3
+        if size >= 512 return
+        const line = logText()
+        var end = protocol.AppendText(line, prefix)
+        end = protocol.AppendText(end, path)
+        end = protocol.AppendText(end, cString(": "))
+        end = protocol.AppendText(end, reason)
+        end = protocol.AppendText(end, cString("\n"))
+        finishLog(line, end, true)
+    }
+}
+
+fn bootLogAbsent() void {
+    // SAFETY: the log message is a terminated string literal.
+    unsafe { writeLog(cString("sinty-matrixd: this device has no LED matrix\n"), true) }
+}
+
+fn bootLogMatrix(width u8, height u8, levels u8, version u16) void {
+    // SAFETY: the message with the widest field values fits in the daemon log buffer.
+    unsafe {
+        const line = logText()
+        var end = protocol.AppendText(line, cString("sinty-matrixd: matrix "))
+        end = protocol.AppendDecimal(end, u32.From(width))
+        end = protocol.AppendText(end, cString("x"))
+        end = protocol.AppendDecimal(end, u32.From(height))
+        end = protocol.AppendText(end, cString(", "))
+        end = protocol.AppendDecimal(end, u32.From(levels))
+        end = protocol.AppendText(end, cString(" levels, firmware "))
+        end = protocol.AppendDecimal(end, u32.From(version))
+        end = protocol.AppendText(end, cString("\n"))
+        finishLog(line, end, true)
+    }
+}
+
+fn logFrame(status i32) void {
+    // SAFETY: either message is a terminated string literal.
+    unsafe {
+        if status == 1 {
+            writeLog(cString("sinty-matrixd: frame: Stalled\n"), true)
+        } else {
+            writeLog(cString("sinty-matrixd: frame: Write\n"), true)
+        }
+    }
+}
+
+extern c fn ReportError(code i32) void as sinty_matrix_daemon_report_error {
+    // SAFETY: the fixed prefix and error name fit in the daemon log buffer.
+    unsafe {
+        const line = logText()
+        var end = protocol.AppendText(line, cString("error: "))
+        end = protocol.AppendText(end, errorName(code))
+        end = protocol.AppendText(end, cString("\n"))
+        finishLog(line, end, false)
+    }
+}
+
+fn errorName(code i32) *const u8 {
+    // SAFETY: the lookup uses a checked index and all names are terminated.
+    unsafe {
+        const names [10]*const u8 = [
+            cString("Unknown"), cString("Malformed"), cString("InvalidCharacter"),
+            cString("Overflow"), cString("NoProfile"), cString("Open"),
+            cString("Termios"), cString("Socket"), cString("Bind"),
+            cString("Listen")
+        ]
+        if code <= 0 || code > 9 return names[0]
+        const index = usize.From(code) else error { return names[0] }
+        return names[index]
+    }
+}
+
+fn textSize(text *const u8) usize {
+    // SAFETY: the input is terminated.
+    unsafe {
+        var count usize = 0
+        while *(text + count) != 0 { count += 1 }
+        return count
+    }
+}
+
+fn appendSlice(output *u8, text *const u8, count usize) *u8 {
+    // SAFETY: both buffers have at least count bytes.
+    unsafe {
+        var index usize = 0
+        while index < count && *(text + index) != 0 {
+            *(output + index) = *(text + index)
+            index += 1
+        }
+        return output + index
+    }
+}

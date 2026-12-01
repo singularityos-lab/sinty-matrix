@@ -12,7 +12,11 @@ struct FlashRegisters {
     Control u32 = 1073881128
 }
 
-extern c fn flashPause() void as sinty_matrix_flash_pause
+extern c fn flashSleep(nanoseconds i32) void as sinty_matrix_flash_pause
+
+fn flashPause() void {
+    flashSleep(20000000)
+}
 
 extern c fn FlashImage(pins *void, image *const u8, size usize) i32
 as sinty_matrix_flash_image {

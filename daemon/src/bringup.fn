@@ -5,8 +5,6 @@ import sinty.matrix.protocol
 extern c fn attemptsText() *u8 as sinty_matrix_attempts_text
 extern c fn attemptsRead() i32 as sinty_matrix_attempts_read
 extern c fn writeAttemptText(text *const u8) void as sinty_matrix_attempts_write
-extern c fn logText() *u8 as sinty_matrix_attempts_log_text
-extern c fn logLine(line *const u8) void as sinty_matrix_attempts_log
 
 extern c fn BringUp(
     fd i32,
@@ -53,7 +51,7 @@ fn attemptsWrite(count u32) void {
 }
 
 fn logAttemptLimit(count u32, version u16) void {
-    // SAFETY: the synchronous adapter owns a 128-byte log buffer.
+    // SAFETY: the synchronous adapter owns a daemon log buffer.
     unsafe {
         const line = logText()
         var end = protocol.AppendText(line, cString("sinty-matrixd: "))
@@ -61,13 +59,12 @@ fn logAttemptLimit(count u32, version u16) void {
         end = protocol.AppendText(end, cString(" flash attempts did not bring up firmware "))
         end = protocol.AppendDecimal(end, u32.From(version))
         end = protocol.AppendText(end, cString("; the next boot tries again\n"))
-        *end = 0
-        logLine(line)
+        finishLog(line, end, true)
     }
 }
 
 fn logFlash(version u16) void {
-    // SAFETY: the flash message fits in the 128-byte log buffer.
+    // SAFETY: the flash message fits in the daemon log buffer.
     unsafe {
         const line = logText()
         var end = protocol.AppendText(
@@ -75,20 +72,18 @@ fn logFlash(version u16) void {
         )
         end = protocol.AppendDecimal(end, u32.From(version))
         end = protocol.AppendText(end, cString("\n"))
-        *end = 0
-        logLine(line)
+        finishLog(line, end, true)
     }
 }
 
 fn logNoAnswer() void {
-    // SAFETY: the fixed message fits in the 128-byte log buffer.
+    // SAFETY: the fixed message fits in the daemon log buffer.
     unsafe {
         const line = logText()
         const end = protocol.AppendText(
             line, cString("sinty-matrixd: the controller did not answer after flashing\n")
         )
-        *end = 0
-        logLine(line)
+        finishLog(line, end, true)
     }
 }
 

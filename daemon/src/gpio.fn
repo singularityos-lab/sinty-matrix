@@ -1,5 +1,7 @@
 package sinty.matrix.daemon
 
+import sinty.matrix.protocol
+
 struct GpioLines {
     Fd i32
     Outputs u64 = 7
@@ -7,8 +9,8 @@ struct GpioLines {
 }
 
 extern c fn gpioLinks() *u8 as sinty_matrix_gpio_link_data
-extern c fn gpioReadLink(index u32) i32 as sinty_matrix_gpio_read_link
-extern c fn gpioOpenChip(index u32) i32 as sinty_matrix_gpio_open_chip
+extern c fn gpioReadLink(path *const u8) i32 as sinty_matrix_gpio_read_link
+extern c fn gpioOpenChip(path *const u8) i32 as sinty_matrix_gpio_open_chip
 extern c fn gpioRequest(chip i32, clock u32, data u32, reset u32) i32 as sinty_matrix_gpio_request
 extern c fn gpioConfig(fd i32, outputs u64, bits u64, drive bool) bool as sinty_matrix_gpio_config
 extern c fn gpioSet(fd i32, mask u64, bits u64) bool as sinty_matrix_gpio_set
@@ -17,14 +19,8 @@ extern c fn gpioAttach(&lines GpioLines) *void as sinty_matrix_gpio_attach
 extern c fn gpioImage() *u8 as sinty_matrix_gpio_image
 extern c fn gpioRelease(image *u8) void as sinty_matrix_gpio_release
 extern c fn gpioClose(fd i32) void as sinty_matrix_gpio_close
-extern c fn gpioLog(
-    status i32,
-    controller *const u8,
-    count usize,
-    clock u32,
-    data u32,
-    reset u32
-) void as sinty_matrix_gpio_log
+extern c fn gpioFailureOperation() *const u8 as sinty_matrix_gpio_failure_operation
+extern c fn gpioFailureError() *const u8 as sinty_matrix_gpio_failure_error
 
 extern c fn GpioSet(&lines GpioLines, mask u64, bits u64) bool as sinty_matrix_gpio_lines_set {
     lines.Values = (lines.Values & ~mask) | (bits & mask)
@@ -51,11 +47,7 @@ as sinty_matrix_gpio_lines_direction {
 extern c fn FlashController(&profile BootProfile) bool as sinty_matrix_daemon_flash {
     const status = flashProfile(&profile)
     if status == 0 return true
-    // SAFETY: the profile keeps controller bytes live through the synchronous log write.
-    unsafe {
-        gpioLog(status, profile.Gpio, profile.GpioCount, profile.Clock, profile.Data,
-            profile.Reset)
-    }
+    logFlashFailure(status, &profile)
     false
 }
 
@@ -104,15 +96,29 @@ fn findChip(controller *const u8, count usize) i32 {
 }
 
 fn matchChip(index u32, controller *const u8, count usize) i32 {
-    const size = usize.From(gpioReadLink(index)) else error {
-        return -15
+    // SAFETY: the two paths fit in the synchronous scratch buffer.
+    unsafe {
+        const path = logText()
+        gpioPath(path, cString("/sys/bus/gpio/devices/gpiochip"), index)
+        const size = usize.From(gpioReadLink(path)) else error {
+            return -15
+        }
+        if count > 126 return -17
+        const text = ProfileText { Data = gpioLinks() Count = size }
+        if !matchesController(text, controller, count) return -15
+        gpioPath(path, cString("/dev/gpiochip"), index)
+        const fd = gpioOpenChip(path)
+        if fd < 0 return -16
+        return fd
     }
-    if count > 126 return -17
-    const text = ProfileText { Data = gpioLinks() Count = size }
-    if !matchesController(text, controller, count) return -15
-    const fd = gpioOpenChip(index)
-    if fd < 0 return -16
-    fd
+}
+
+fn gpioPath(path *u8, prefix *const u8, index u32) void {
+    // SAFETY: the literal prefix and up to ten digits fit the scratch buffer.
+    unsafe {
+        const end = protocol.AppendDecimal(protocol.AppendText(path, prefix), index)
+        *end = 0
+    }
 }
 
 fn matchesController(text ProfileText, controller *const u8, count usize) bool {
@@ -132,4 +138,56 @@ fn pathComponent(text ProfileText, controller *const u8, count usize, start usiz
     }
     const field = ProfileRange { Start = start + 1 End = start + count + 1 }
     profileMatches(text, field, controller, count)
+}
+
+fn logFlashFailure(status i32, &profile BootProfile) void {
+    // SAFETY: the adapter names are terminated and a matching controller is at most 126 bytes.
+    unsafe {
+        const line = logText()
+        var end = protocol.AppendText(line, cString("sinty-matrixd: flash failed: "))
+        if status == 5 && !isNull(gpioFailureOperation()) {
+            end = appendIoctlFailure(end, &profile)
+        } else {
+            end = protocol.AppendText(end, flashFailureName(status))
+        }
+        end = protocol.AppendText(end, cString("\n"))
+        finishLog(line, end, true)
+    }
+}
+
+fn appendIoctlFailure(output *u8, &profile BootProfile) *u8 {
+    // SAFETY: the failed request retains its operation, and its controller matched a gpiochip.
+    unsafe {
+        const error = gpioFailureError()
+        var name = cString("Unknown")
+        if !isNull(error) && *error == 69 { name = error + 1 }
+        var end = protocol.AppendText(output, gpioFailureOperation())
+        end = protocol.AppendText(end, cString(": "))
+        end = protocol.AppendText(end, name)
+        end = protocol.AppendText(end, cString(" on "))
+        end = appendSlice(end, profile.Gpio, profile.GpioCount)
+        end = protocol.AppendText(end, cString(" lines "))
+        end = protocol.AppendDecimal(end, profile.Clock)
+        end = protocol.AppendText(end, cString(", "))
+        end = protocol.AppendDecimal(end, profile.Data)
+        end = protocol.AppendText(end, cString(", "))
+        return protocol.AppendDecimal(end, profile.Reset)
+    }
+}
+
+fn flashFailureName(status i32) *const u8 {
+    // SAFETY: the lookup uses a checked index and all names are terminated.
+    unsafe {
+        const names [18]*const u8 = [
+            cString("Unknown"), cString("Fault"), cString("NoAck"),
+            cString("Parity"), cString("Timeout"), cString("Ioctl"),
+            cString("NotHalted"), cString("FlashBusy"), cString("FlashError"),
+            cString("Verify"), cString("TooLarge"), cString("BadIdentity"),
+            cString("NoFlasher"), cString("OutOfMemory"), cString("NoImage"),
+            cString("NoChip"), cString("Open"), cString("NoSpaceLeft")
+        ]
+        if status <= 0 || status > 17 return names[0]
+        const index = usize.From(status) else error { return names[0] }
+        return names[index]
+    }
 }

@@ -33,15 +33,6 @@ extern c fn readFile(
     buffer *u8,
     capacity usize
 ) i32 as sinty_matrix_daemon_read_file
-extern c fn profilePath(
-    output *u8,
-    name *const u8,
-    count usize
-) void as sinty_matrix_daemon_profile_path
-extern c fn bootLogPath(path *const u8, code i32) void as sinty_matrix_daemon_log_path
-extern c fn bootLogAbsent() void as sinty_matrix_daemon_log_absent
-extern c fn bootLogMatrix(width u8, height u8, levels u8, version u16) void
-as sinty_matrix_daemon_log_matrix
 extern c fn bootOpenSerial(path *const u8) i32 as sinty_matrix_serial_open
 
 extern c fn Run(path *const u8, version u16) i32 as sinty_matrix_daemon_run {
@@ -98,6 +89,16 @@ fn findProfile(buffers BootBuffers, &profile BootProfile) i32 {
         }
     }
     4
+}
+
+fn profilePath(output *u8, name *const u8, count usize) void {
+    // SAFETY: the compatible name has at most 1024 bytes and Path holds 1100.
+    unsafe {
+        const prefix = protocol.AppendText(output, cString("/usr/share/sinty-matrix/devices/"))
+        const nameEnd = appendSlice(prefix, name, count)
+        const end = protocol.AppendText(nameEnd, cString(".conf"))
+        *end = 0
+    }
 }
 
 fn readProfile(path *const u8, buffers BootBuffers, &profile BootProfile) i32 {

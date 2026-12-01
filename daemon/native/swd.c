@@ -17,8 +17,8 @@ bool sinty_matrix_swd_direction(struct matrix_pins *pins, uint8_t line, bool out
     return pins->direction(pins->state, line, output);
 }
 
-void sinty_matrix_flash_pause(void)
+void sinty_matrix_flash_pause(int32_t nanoseconds)
 {
-    const struct timespec time = { .tv_nsec = 20000000 };
+    const struct timespec time = { .tv_nsec = nanoseconds };
     nanosleep(&time, NULL);
 }

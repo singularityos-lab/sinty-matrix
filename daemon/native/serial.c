@@ -74,10 +74,3 @@ void sinty_matrix_serial_poll(int32_t fd, bool writable, int32_t timeout)
     struct pollfd descriptor = { .fd = fd, .events = writable ? POLLOUT : POLLIN };
     poll(&descriptor, 1, timeout);
 }
-
-extern int32_t sinty_matrix_serial_send(int32_t fd, uint8_t kind, const uint8_t *bytes, size_t count);
-
-void sinty_matrix_daemon_transmit_brightness(int32_t fd, const uint8_t *value)
-{
-    sinty_matrix_serial_send(fd, 17, value, 1);
-}

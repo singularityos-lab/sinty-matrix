@@ -4,7 +4,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/gpio.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -37,18 +36,14 @@ uint8_t *sinty_matrix_gpio_link_data(void)
     return link_data;
 }
 
-int32_t sinty_matrix_gpio_read_link(uint32_t index)
+int32_t sinty_matrix_gpio_read_link(const uint8_t *path)
 {
-    char path[64];
-    snprintf(path, sizeof(path), "/sys/bus/gpio/devices/gpiochip%u", index);
-    return (int32_t) readlink(path, (char *) link_data, sizeof(link_data));
+    return (int32_t) readlink((const char *) path, (char *) link_data, sizeof(link_data));
 }
 
-int32_t sinty_matrix_gpio_open_chip(uint32_t index)
+int32_t sinty_matrix_gpio_open_chip(const uint8_t *path)
 {
-    char path[32];
-    snprintf(path, sizeof(path), "/dev/gpiochip%u", index);
-    return open(path, O_RDWR | O_CLOEXEC);
+    return open((const char *) path, O_RDWR | O_CLOEXEC);
 }
 
 int32_t sinty_matrix_gpio_request(int32_t chip, uint32_t clock, uint32_t data, uint32_t reset)
@@ -130,28 +125,12 @@ void sinty_matrix_gpio_close(int32_t fd)
     close(fd);
 }
 
-extern void sinty_matrix_daemon_log_line(const char *, size_t);
-
-void sinty_matrix_gpio_log(int32_t status, const uint8_t *controller, size_t count,
-    uint32_t clock, uint32_t data, uint32_t reset)
+const uint8_t *sinty_matrix_gpio_failure_operation(void)
 {
-    static const char *const errors[] = {
-        "Unknown", "Fault", "NoAck", "Parity", "Timeout", "Ioctl", "NotHalted",
-        "FlashBusy", "FlashError", "Verify", "TooLarge", "BadIdentity", "NoFlasher",
-        "OutOfMemory", "NoImage", "NoChip", "Open", "NoSpaceLeft",
-    };
-    char line[512];
-    int length;
-    if (status == 5 && failure_operation != NULL) {
-        const char *error = strerrorname_np(failure_errno);
-        const char *name = error && error[0] == 'E' ? error + 1 : "Unknown";
-        length = snprintf(line, sizeof(line),
-            "sinty-matrixd: flash failed: %s: %s on %.*s lines %u, %u, %u\n",
-            failure_operation, name, (int) count, (const char *) controller, clock, data, reset);
-    } else {
-        const char *message = status > 0 && (size_t) status < sizeof(errors) / sizeof(errors[0])
-            ? errors[status] : errors[0];
-        length = snprintf(line, sizeof(line), "sinty-matrixd: flash failed: %s\n", message);
-    }
-    sinty_matrix_daemon_log_line(line, (size_t) length);
+    return (const uint8_t *) failure_operation;
+}
+
+const uint8_t *sinty_matrix_gpio_failure_error(void)
+{
+    return (const uint8_t *) strerrorname_np(failure_errno);
 }

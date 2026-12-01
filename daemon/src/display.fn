@@ -14,7 +14,6 @@ struct DisplayState {
     Held Shown
 }
 
-extern c fn logFrame(status i32) void as sinty_matrix_daemon_log_frame
 
 extern c fn Apply(
     &state DisplayState,
@@ -119,18 +118,13 @@ fn refreshFrame(fd i32, pixels usize, target Shown) void {
     }
 }
 
-struct BrightnessByte {
-    Value u8
-}
-
-extern c fn transmitBrightness(
-    fd i32,
-    &byte BrightnessByte
-) void as sinty_matrix_daemon_transmit_brightness
-
 fn emitBrightness(fd i32, value u8) void {
-    var byte = BrightnessByte { Value = value }
-    transmitBrightness(fd, &byte)
+    // SAFETY: the serial receive buffer is idle during this synchronous send.
+    unsafe {
+        const byte = serialInput()
+        *byte = value
+        emit(fd, 17, byte, 1, false)
+    }
 }
 
 fn emit(fd i32, kind u8, payload *const u8, count usize, report bool) void {

@@ -1,7 +1,8 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <stdbool.h>
+#include <string.h>
 #include <unistd.h>
 
 struct boot_buffers {
@@ -40,69 +41,24 @@ int32_t sinty_matrix_daemon_read_file(const uint8_t *name, uint8_t *buffer, size
     return (int32_t) count;
 }
 
-void sinty_matrix_daemon_profile_path(uint8_t *output, const uint8_t *name, size_t count)
+uint8_t *sinty_matrix_daemon_log_text(void)
 {
-    snprintf((char *) output, sizeof(path), "/usr/share/sinty-matrix/devices/%.*s.conf",
-        (int) count, (const char *) name);
+    static uint8_t line[512];
+    return line;
 }
 
-const char *sinty_matrix_daemon_error_name(int32_t code)
+void sinty_matrix_daemon_log_line(const uint8_t *line, bool kernel_log)
 {
-    switch (code) {
-    case 1: return "Malformed";
-    case 2: return "InvalidCharacter";
-    case 3: return "Overflow";
-    case 4: return "NoProfile";
-    case 5: return "Open";
-    case 6: return "Termios";
-    case 7: return "Socket";
-    case 8: return "Bind";
-    case 9: return "Listen";
-    default: return "Unknown";
-    }
-}
-
-void sinty_matrix_daemon_log_line(const char *line, size_t count)
-{
-    if (count >= 512)
-        return;
+    const size_t count = strlen((const char *) line);
     const ssize_t stderr_size = write(STDERR_FILENO, line, count);
     (void) stderr_size;
+    if (!kernel_log)
+        return;
+
     const int kernel = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (kernel >= 0) {
         const ssize_t kernel_size = write(kernel, line, count);
         (void) kernel_size;
         close(kernel);
     }
-}
-
-void sinty_matrix_daemon_log_path(const uint8_t *name, int32_t code)
-{
-    char line[512];
-    const char *reason = code == 4 ? "cannot read" : sinty_matrix_daemon_error_name(code);
-    const int count = snprintf(line, sizeof(line), "sinty-matrixd: %s: %s\n", (const char *) name,
-        reason);
-    sinty_matrix_daemon_log_line(line, (size_t) count);
-}
-
-void sinty_matrix_daemon_log_absent(void)
-{
-    static const char line[] = "sinty-matrixd: this device has no LED matrix\n";
-    sinty_matrix_daemon_log_line(line, sizeof(line) - 1);
-}
-
-void sinty_matrix_daemon_log_matrix(uint8_t width, uint8_t height, uint8_t levels, uint16_t version)
-{
-    char line[512];
-    const int count = snprintf(line, sizeof(line), "sinty-matrixd: matrix %ux%u, %u levels, firmware %u\n",
-        (unsigned) width, (unsigned) height, (unsigned) levels, (unsigned) version);
-    sinty_matrix_daemon_log_line(line, (size_t) count);
-}
-
-void sinty_matrix_daemon_log_frame(int32_t status)
-{
-    char line[512];
-    const int count = snprintf(line, sizeof(line), "sinty-matrixd: frame: %s\n",
-        status == 1 ? "Stalled" : "Write");
-    sinty_matrix_daemon_log_line(line, (size_t) count);
 }
