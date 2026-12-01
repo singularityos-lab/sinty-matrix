@@ -52,13 +52,16 @@ board before its profile is installed.
 
 ## Build
 
-    zig build -Doptimize=ReleaseSafe
-    zig build test
+Build with Foundation SDK 1.0.1, a Linux C toolchain, and Clang with the ARM
+backend, LLD and llvm-objcopy for the Cortex-M33 image.
 
-`zig build` installs `libexec/sinty-matrixd`, `bin/sinty-matrixctl` and
-`share/sinty-matrix/uno-q.bin`; `-Dstrip=true` drops debug information. The
-tests include a simulated STM32U5 debug port and flash controller, so the flasher is
-exercised bit by bit without a board.
+    make
+    make test
+    make install PREFIX=/usr/local
+
+The install target writes `libexec/sinty-matrixd`, `bin/sinty-matrixctl` and
+`share/sinty-matrix/uno-q.bin`. The tests include a simulated STM32U5 debug port
+and flash controller, so the flasher is exercised bit by bit without a board.
 
 `scripts/socket-fuzz.py <sinty-matrixd> <seconds> <seed> [WIDTHxHEIGHT]` runs the
 service against a simulated controller on a pseudo terminal and sends it random

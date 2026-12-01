@@ -1,0 +1,139 @@
+package sinty.matrix.firmware
+
+import sinty.matrix.protocol
+
+struct BoardRegisters {
+    Flash u32
+    ClockRange u32
+    ClockStatus u32
+    Ahb3 u32
+    Supply u32
+    Ahb2 u32
+    Apb3 u32
+    MatrixMode u32
+    MatrixSpeed u32
+    SerialMode u32
+    SerialAltLow u32
+    SerialAltHigh u32
+    SerialControl u32
+    SerialFlow u32
+    SerialBaud u32
+    SerialStatus u32
+    SerialClear u32
+    SerialRead u32
+    TickReload u32
+    TickValue u32
+    TickControl u32
+}
+
+extern c fn readRegister(address u32) u32 as sinty_matrix_firmware_read_register
+extern c fn writeRegister(address u32, value u32) void as sinty_matrix_firmware_write_register
+
+fn updateRegister(address u32, clear u32, set u32) void {
+    writeRegister(address, (readRegister(address) & ~clear) | set)
+}
+
+fn waitRegister(address u32, mask u32, wanted u32) void {
+    while (readRegister(address) & mask) != wanted {}
+}
+
+// DEVICE-FIX(uno-q): PG5..PG8 stay dead until VDDIO2 is validated.
+fn startClocks(board BoardRegisters) void {
+    updateRegister(board.Flash, 15, 2)
+    waitRegister(board.Flash, 15, 2)
+    updateRegister(board.ClockRange, 15 << 28, (1 << 28) | (1 << 23))
+    waitRegister(board.ClockStatus, 1 << 2, 1 << 2)
+    updateRegister(board.Ahb3, 0, 1 << 2)
+    updateRegister(board.Supply, 0, 1 << 29)
+    updateRegister(board.Ahb2, 0, (1 << 5) | (1 << 6))
+    updateRegister(board.Apb3, 0, 1 << 6)
+    discard readRegister(board.Apb3)
+}
+
+fn startDisplay(board BoardRegisters) void {
+    const mask u32 = (1 << 22) - 1
+    updateRegister(board.MatrixMode, mask, 0)
+    updateRegister(board.MatrixSpeed, 0, mask)
+}
+
+// DEVICE-FIX(uno-q): LPUART1 is wired to Linux on PG6..PG8 through alternate function 8.
+fn serialPin(board BoardRegisters, pin u32) void {
+    const low = pin < 8
+    const alternate = board.SerialAltLow if low else board.SerialAltHigh
+    const shift = (pin & 7) * 4
+    updateRegister(alternate, 15 << shift, 8 << shift)
+    const mode = pin * 2
+    updateRegister(board.SerialMode, 3 << mode, 2 << mode)
+}
+
+fn startSerial(board BoardRegisters) void {
+    serialPin(board, 7)
+    serialPin(board, 8)
+    serialPin(board, 6)
+    writeRegister(board.SerialControl, 0)
+    const clock u32 = 24000000
+    // LPUART BRR is clock * 256 / 115200.
+    writeRegister(board.SerialBaud, clock / 450)
+    writeRegister(board.SerialFlow, 1 << 8)
+    writeRegister(board.SerialControl, (1 << 29) | (1 << 3) | (1 << 2) | 1)
+}
+
+fn startTick(board BoardRegisters) void {
+    const clock u32 = 24000000
+    const ticks u32 = 100 * 104 * 7
+    writeRegister(board.TickReload, clock / ticks - 1)
+    writeRegister(board.TickValue, 0)
+    writeRegister(board.TickControl, 7)
+}
+
+extern c fn Initialize(board *const BoardRegisters) void as sinty_matrix_firmware_initialize {
+    // SAFETY: the C board adapter passes the address of the static register map.
+    unsafe {
+        const registers = *board
+        startClocks(registers)
+        startDisplay(registers)
+        startSerial(registers)
+        startTick(registers)
+    }
+}
+
+fn pollSerial(statusRegister u32, clearRegister u32, dataRegister u32) i32 {
+    const status = readRegister(statusRegister)
+    if (status & 8) != 0 {
+        writeRegister(clearRegister, 8)
+    }
+    if (status & 32) == 0 return -1
+    const data = i32.From(readRegister(dataRegister) & 255) else error {
+        return -1
+    }
+    data
+}
+
+extern c fn PollByte(board *const BoardRegisters) i32 as sinty_matrix_firmware_poll_byte {
+    // SAFETY: the C board adapter passes the address of the static register map.
+    unsafe {
+        const registers = *board
+        return pollSerial(registers.SerialStatus, registers.SerialClear, registers.SerialRead)
+    }
+}
+
+extern c fn Run(
+    board *const BoardRegisters,
+    buffer *u8,
+    version u16
+) void as sinty_matrix_firmware_run {
+    // SAFETY: the board map and 260-byte receive buffer live for the foreground loop.
+    unsafe {
+        Initialize(board)
+        const registers = *board
+        var parser = protocol.MatrixParser {}
+        while true {
+            const input = pollSerial(registers.SerialStatus, registers.SerialClear,
+                registers.SerialRead)
+            const byte = u8.From(input) else error {
+                continue
+            }
+            Receive(buffer, &parser, byte, version)
+        }
+    }
+}

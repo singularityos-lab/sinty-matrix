@@ -1,0 +1,72 @@
+package sinty.matrix.daemon
+
+struct SwdMemory {
+    Pins *void
+    Address u32 = 0
+    Cached bool = false
+}
+
+extern c fn SwdMemoryInit(&memory SwdMemory) i32 as sinty_matrix_swd_memory_init {
+    const pins = memory.Pins
+    const clear = SwdWrite(pins, false, 0, 30)
+    if clear != 0 return clear
+    const power u32 = (1 << 28) | (1 << 30)
+    const start = SwdWrite(pins, false, 4, power)
+    if start != 0 return start
+    const active = waitSwdPower(pins)
+    if active != 0 return active
+    configureMemory(pins)
+}
+
+fn waitSwdPower(pins *void) i32 {
+    const ready u32 = (1 << 29) | (1 << 31)
+    var poll u32 = 0
+    while poll < 100 {
+        const response = readSwd(pins, false, 4)
+        if response.Status != 0 return response.Status
+        if (response.Value & ready) == ready return 0
+        poll += 1
+    }
+    4
+}
+
+fn configureMemory(pins *void) i32 {
+    const selected = SwdWrite(pins, false, 8, 0)
+    if selected != 0 return selected
+    const pending = readSwd(pins, true, 0)
+    if pending.Status != 0 return pending.Status
+    const reply = readSwd(pins, false, 12)
+    if reply.Status != 0 return reply.Status
+    const mask u32 = 55
+    SwdWrite(pins, true, 0, (reply.Value & ~mask) | 2)
+}
+
+fn setAddress(&memory SwdMemory, address u32) i32 {
+    if !memory.Cached || memory.Address != address {
+        const status = SwdWrite(memory.Pins, true, 4, address)
+        if status != 0 return status
+    }
+    memory.Address = address
+    memory.Cached = true
+    0
+}
+
+extern c fn SwdMemoryWrite(&memory SwdMemory, address u32, value u32) i32
+as sinty_matrix_swd_memory_write {
+    const target = setAddress(&memory, address)
+    if target != 0 return target
+    SwdWrite(memory.Pins, true, 12, value)
+}
+
+extern c fn SwdMemoryRead(&memory SwdMemory, address u32, &reply SwdWord) void
+as sinty_matrix_swd_memory_read {
+    reply = readMemory(&memory, address)
+}
+
+fn readMemory(&memory SwdMemory, address u32) SwdWord {
+    const target = setAddress(&memory, address)
+    if target != 0 return SwdWord { Status = target }
+    const pending = readSwd(memory.Pins, true, 12)
+    if pending.Status != 0 return pending
+    readSwd(memory.Pins, false, 12)
+}

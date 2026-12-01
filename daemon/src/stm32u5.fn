@@ -1,0 +1,265 @@
+package sinty.matrix.daemon
+
+// DEVICE-FIX(uno-q): these debug and flash registers address the STM32U5 on UNO Q.
+struct FlashRegisters {
+    DebugControl u32 = 3758157296
+    DebugMonitor u32 = 3758157308
+    InterruptControl u32 = 3758157068
+    DebugKey u32 = 2690580480
+    ImageStart u32 = 134217728
+    Keys u32 = 1073881096
+    Status u32 = 1073881120
+    Control u32 = 1073881128
+}
+
+extern c fn flashPause() void as sinty_matrix_flash_pause
+
+extern c fn FlashImage(pins *void, image *const u8, size usize) i32
+as sinty_matrix_flash_image {
+    var memory = SwdMemory { Pins = pins }
+    const registers = FlashRegisters {}
+    const halted = haltController(registers, &memory)
+    if halted != 0 return halted
+    const programmed = programImage(registers, &memory, image, size)
+    if programmed != 0 {
+        restartController(registers, &memory)
+        return programmed
+    }
+    const started = runController(registers, &memory)
+    if started != 0 { restartController(registers, &memory) }
+    started
+}
+
+fn haltController(registers FlashRegisters, &memory SwdMemory) i32 {
+    const link = memory.Pins
+    const identity = identifyController(link)
+    if identity.Status != 0 return identity.Status
+    // DEVICE-FIX(uno-q): a different debug port id could send writes to the wrong chip.
+    if identity.Value != 199304311 return 11
+    const ready = SwdMemoryInit(&memory)
+    if ready != 0 return ready
+    const halted = haltPrepared(registers, &memory)
+    if halted != 0 { restartController(registers, &memory) }
+    halted
+}
+
+fn identifyController(link *void) SwdWord {
+    if !SwdReset(link, true) return SwdWord { Status = 5 }
+    flashPause()
+    const first = connectDevice(link)
+    if first.Status == 0 return first
+    if !SwdReset(link, false) return SwdWord { Status = 5 }
+    flashPause()
+    connectDevice(link)
+}
+
+fn haltPrepared(registers FlashRegisters, &memory SwdMemory) i32 {
+    const debug = SwdMemoryWrite(&memory, registers.DebugControl, registers.DebugKey | 3)
+    if debug != 0 return debug
+    const current = readMemory(&memory, registers.DebugMonitor)
+    if current.Status != 0 return current.Status
+    const monitor = SwdMemoryWrite(&memory, registers.DebugMonitor, current.Value | 1)
+    if monitor != 0 return monitor
+    if !SwdReset(memory.Pins, false) return 5
+    flashPause()
+    waitForHalt(registers, &memory)
+}
+
+fn waitForHalt(registers FlashRegisters, &memory SwdMemory) i32 {
+    var poll u32 = 0
+    while poll < 100 {
+        const response = readMemory(&memory, registers.DebugControl)
+        if response.Status != 0 return response.Status
+        if (response.Value & (1 << 17)) != 0 return 0
+        const update = SwdMemoryWrite(&memory, registers.DebugControl, registers.DebugKey | 3)
+        if update != 0 return update
+        poll += 1
+    }
+    const reset = SwdMemoryWrite(&memory, registers.InterruptControl, 100270084)
+    if reset != 0 return reset
+    flashPause()
+    const response = readMemory(&memory, registers.DebugControl)
+    if response.Status != 0 return response.Status
+    const halted = (response.Value & (1 << 17)) != 0
+    0 if halted else 6
+}
+
+fn waitFlash(registers FlashRegisters, &memory SwdMemory) i32 {
+    const busy u32 = (1 << 16) | (1 << 17)
+    const errors u32 = 250 | (1 << 13)
+    var poll u32 = 0
+    while poll < 20000 {
+        const response = readMemory(&memory, registers.Status)
+        if response.Status != 0 return response.Status
+        if (response.Value & busy) == 0 {
+            if (response.Value & errors) == 0 return 0
+            const cleared = SwdMemoryWrite(&memory, registers.Status, errors | 1)
+            if cleared != 0 return cleared
+            return 8
+        }
+        poll += 1
+    }
+    7
+}
+
+fn unlockFlash(registers FlashRegisters, &memory SwdMemory) i32 {
+    const idle = waitFlash(registers, &memory)
+    if idle != 0 return idle
+    const first = SwdMemoryWrite(&memory, registers.Keys, 1164378403)
+    if first != 0 return first
+    const second = SwdMemoryWrite(&memory, registers.Keys, 3455027627)
+    if second != 0 return second
+    SwdMemoryWrite(&memory, registers.Status, 251 | (1 << 13))
+}
+
+fn programImage(
+    registers FlashRegisters,
+    &memory SwdMemory,
+    image *const u8,
+    size usize
+) i32 {
+    if size == 0 || size > 1048576 return 10
+    const unlocked = unlockFlash(registers, &memory)
+    if unlocked != 0 return unlocked
+    const status = programUnlocked(registers, &memory, image, size)
+    discard SwdMemoryWrite(&memory, registers.Control, 1 << 31)
+    status
+}
+
+fn programUnlocked(
+    registers FlashRegisters,
+    &memory SwdMemory,
+    image *const u8,
+    size usize
+) i32 {
+    const erased = erasePages(registers, &memory, size)
+    if erased != 0 return erased
+    const written = writeImage(registers, &memory, image, size)
+    if written != 0 return written
+    verifyImage(registers, &memory, image, size)
+}
+
+fn erasePages(registers FlashRegisters, &memory SwdMemory, size usize) i32 {
+    const length = u32.From(size) else error {
+        return 10
+    }
+    const pages = (length + 8191) / 8192
+    var page u32 = 0
+    while page < pages {
+        const mode u32 = 2 | (page << 3)
+        const prepared = SwdMemoryWrite(&memory, registers.Control, mode)
+        if prepared != 0 return prepared
+        const begun = SwdMemoryWrite(&memory, registers.Control, mode | (1 << 16))
+        if begun != 0 return begun
+        const idle = waitFlash(registers, &memory)
+        if idle != 0 return idle
+        page += 1
+    }
+    SwdMemoryWrite(&memory, registers.Control, 0)
+}
+
+fn writeImage(
+    registers FlashRegisters,
+    &memory SwdMemory,
+    image *const u8,
+    size usize
+) i32 {
+    const mode = SwdMemoryWrite(&memory, registers.Control, 1)
+    if mode != 0 return mode
+    var offset usize = 0
+    while offset < size {
+        const written = writeQuad(registers, &memory, image, size, offset)
+        if written != 0 return written
+        const idle = waitFlash(registers, &memory)
+        if idle != 0 return idle
+        offset += 16
+    }
+    SwdMemoryWrite(&memory, registers.Control, 0)
+}
+
+fn writeQuad(
+    registers FlashRegisters,
+    &memory SwdMemory,
+    image *const u8,
+    size usize,
+    offset usize
+) i32 {
+    var word usize = 0
+    while word < 16 {
+        const position = offset + word
+        const index = u32.From(position) else error {
+            return 10
+        }
+        const value = imageWord(image, size, position)
+        const status = SwdMemoryWrite(&memory, registers.ImageStart + index, value)
+        if status != 0 return status
+        word += 4
+    }
+    0
+}
+
+fn imageWord(image *const u8, size usize, offset usize) u32 {
+    var result u32 = 0
+    var index usize = 0
+    var shift u32 = 0
+    // SAFETY: bytes beyond the image are represented by erased flash instead of being read.
+    unsafe {
+        while index < 4 {
+            var value u8 = 255
+            if offset + index < size {
+                value = *(image + offset + index)
+            }
+            result = result | (u32.From(value) << shift)
+            index += 1
+            shift += 8
+        }
+    }
+    result
+}
+
+fn verifyImage(
+    registers FlashRegisters,
+    &memory SwdMemory,
+    image *const u8,
+    size usize
+) i32 {
+    var offset usize = 0
+    while offset < size {
+        const index = u32.From(offset) else error {
+            return 10
+        }
+        const response = readMemory(&memory, registers.ImageStart + index)
+        if response.Status != 0 return response.Status
+        if response.Value != imageWord(image, size, offset) return 9
+        offset += 4
+    }
+    0
+}
+
+fn runController(registers FlashRegisters, &memory SwdMemory) i32 {
+    const monitor = readMemory(&memory, registers.DebugMonitor)
+    if monitor.Status != 0 return monitor.Status
+    const mask u32 = 1
+    const changed = SwdMemoryWrite(&memory, registers.DebugMonitor, monitor.Value & ~mask)
+    if changed != 0 return changed
+    const debug = SwdMemoryWrite(&memory, registers.DebugControl, registers.DebugKey)
+    if debug != 0 return debug
+    const reset = pulseReset(memory.Pins)
+    0 if reset else 5
+}
+
+fn pulseReset(link *void) bool {
+    if !SwdReset(link, true) return false
+    flashPause()
+    SwdReset(link, false)
+}
+
+fn restartController(registers FlashRegisters, &memory SwdMemory) void {
+    discard SwdMemoryWrite(&memory, registers.Control, 1 << 31)
+    if runController(registers, &memory) != 0 {
+        const link = memory.Pins
+        discard SwdReset(link, true)
+        flashPause()
+        discard SwdReset(link, false)
+    }
+}

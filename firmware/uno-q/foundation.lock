@@ -1,0 +1,6 @@
+format foundation.lock/v1
+root sinty.matrix.firmware 0.1.0
+target freestanding
+native c sinty_matrix_firmware - sha256:98675a9584c9ae4014586c84cb417d97be779b68f57f2cbccd447793eca762ee
+package sinty.matrix.protocol 0.1.0 sha256:915494feb7daf56b637f6c9511003d51c09674dc062717255c92f1260cf1238a path ../../proto
+edge sinty.matrix.firmware sinty.matrix.protocol

@@ -1,0 +1,240 @@
+package sinty.matrix.daemon
+
+import sinty.matrix.protocol
+
+struct BootBuffers {
+    Profile *u8
+    Compatible *u8
+    Groups *u8
+    Path *u8
+    Serial *u8
+    Gpio *u8
+    Firmware *u8
+    Parser *u8
+    Info *u8
+    Base *u8
+    Held *u8
+}
+
+struct BootProfile {
+    Serial *const u8
+    Gpio *const u8
+    Firmware *const u8
+    GpioCount usize = 0
+    FirmwareCount usize = 0
+    Clock u32 = 0
+    Data u32 = 0
+    Reset u32 = 0
+}
+
+extern c fn bootBuffers() *const BootBuffers as sinty_matrix_daemon_boot_buffers
+extern c fn readFile(
+    path *const u8,
+    buffer *u8,
+    capacity usize
+) i32 as sinty_matrix_daemon_read_file
+extern c fn profilePath(
+    output *u8,
+    name *const u8,
+    count usize
+) void as sinty_matrix_daemon_profile_path
+extern c fn bootLogPath(path *const u8, code i32) void as sinty_matrix_daemon_log_path
+extern c fn bootLogAbsent() void as sinty_matrix_daemon_log_absent
+extern c fn bootLogMatrix(width u8, height u8, levels u8, version u16) void
+as sinty_matrix_daemon_log_matrix
+extern c fn bootOpenSerial(path *const u8) i32 as sinty_matrix_serial_open
+
+extern c fn Run(path *const u8, version u16) i32 as sinty_matrix_daemon_run {
+    // SAFETY: the single-threaded daemon exclusively owns the native buffers.
+    unsafe {
+        const buffers = *bootBuffers()
+        var profile = BootProfile {
+            Serial = buffers.Serial Gpio = buffers.Gpio Firmware = buffers.Firmware
+        }
+        const automatic = isNull(path)
+        const status = loadProfile(path, buffers, automatic, &profile)
+        if status != 0 {
+            if automatic {
+                bootLogAbsent()
+                return 0
+            }
+            if status == 4 { bootLogPath(path, status) }
+            return status
+        }
+        return startDaemon(profile, buffers, version)
+    }
+}
+
+fn loadProfile(
+    path *const u8,
+    buffers BootBuffers,
+    automatic bool,
+    &profile BootProfile
+) i32 {
+    if automatic return findProfile(buffers, &profile)
+    readProfile(path, buffers, &profile)
+}
+
+fn findProfile(buffers BootBuffers, &profile BootProfile) i32 {
+    // SAFETY: compatible contains at most 1024 bytes and Path can hold the derived filename.
+    unsafe {
+        const count = usize.From(readFile(cString("/proc/device-tree/compatible"),
+            buffers.Compatible, 1024)) else error {
+            return 4
+        }
+        const text = ProfileText { Data = buffers.Compatible Count = count }
+        var from usize = 0
+        while from < text.Count {
+            const range = ProfileRange { Start = from End = text.Count }
+            const end = findProfileByte(text, range, 0)
+            const start = from
+            from = end + 1
+            if end == start continue
+            profilePath(buffers.Path, text.Data + start, end - start)
+            const status = readProfile(buffers.Path, buffers, &profile)
+            if status == 4 continue
+            if status != 0 { bootLogPath(buffers.Path, status) }
+            return status
+        }
+    }
+    4
+}
+
+fn readProfile(path *const u8, buffers BootBuffers, &profile BootProfile) i32 {
+    // SAFETY: profile storage holds 2048 bytes, and outputs have room for a terminator.
+    unsafe {
+        const count = usize.From(readFile(path, buffers.Profile, 2048)) else error {
+            return 4
+        }
+        var parsed = ParsedProfile { Serial = ProfileRange {} Gpio = ProfileRange {}
+            Firmware = ProfileRange {} }
+        const status = ParseProfile(buffers.Profile, count, &parsed)
+        if status != 0 return status
+        saveProfile(buffers, parsed, &profile)
+    }
+    0
+}
+
+fn saveProfile(buffers BootBuffers, parsed ParsedProfile, &profile BootProfile) void {
+    copyProperty(buffers.Serial, buffers.Profile, parsed.Serial)
+    copyProperty(buffers.Gpio, buffers.Profile, parsed.Gpio)
+    copyProperty(buffers.Firmware, buffers.Profile, parsed.Firmware)
+    profile.GpioCount = parsed.Gpio.End - parsed.Gpio.Start
+    profile.FirmwareCount = parsed.Firmware.End - parsed.Firmware.Start
+    profile.Clock = parsed.Clock
+    profile.Data = parsed.Data
+    profile.Reset = parsed.Reset
+}
+
+fn copyProperty(output *u8, input *const u8, range ProfileRange) void {
+    var position = range.Start
+    // SAFETY: range is a proven slice of the input, and the output has an extra terminator byte.
+    unsafe {
+        while position < range.End {
+            *(output + (position - range.Start)) = *(input + position)
+            position += 1
+        }
+        *(output + (position - range.Start)) = 0
+    }
+}
+
+fn startDaemon(profile BootProfile, buffers BootBuffers, version u16) i32 {
+    // SAFETY: the profile paths are terminated, and the serial and display buffers are stable.
+    unsafe {
+        const fd = bootOpenSerial(profile.Serial)
+        if fd < 0 {
+            const failed i32 = 5 if fd == -1 else 6
+            bootLogPath(profile.Serial, failed)
+            return failed
+        }
+        return runSocket(fd, profile, buffers, version)
+    }
+}
+
+fn runSocket(fd i32, profile BootProfile, buffers BootBuffers, version u16) i32 {
+    var parser = protocol.MatrixParser {}
+    var reply = emptyReply()
+    var board = profile
+    // SAFETY: buffers.Parser is 260 bytes long, and board is live through bring-up.
+    unsafe {
+        const online = BringUp(fd, buffers.Parser, &parser, version, &board, &reply)
+        if online {
+            writeInfo(buffers.Info, reply.Info)
+            const info = reply.Info
+            bootLogMatrix(info.Width, info.Height, info.Levels, info.Firmware)
+        }
+        const serial = fd if online else -1
+        var device = SocketDevice {
+            Parser = parser
+            Display = DisplayState {
+                Fd = serial
+                Pixels = usize.From(reply.Info.Width) * usize.From(reply.Info.Height)
+                Base = Shown { Frame = buffers.Base }
+                Held = Shown { Frame = buffers.Held }
+            }
+            Frame = buffers.Parser
+            Info = buffers.Info
+            Online = online
+        }
+        const group = loadGroup(buffers.Groups)
+        const status = Serve(&device, group.Value, group.Status == 0)
+        return 6 - status if status < 0 else status
+    }
+}
+
+fn writeInfo(output *u8, info protocol.MatrixInfo) void {
+    const low = u8.From(info.Firmware & 255) else error {
+        return
+    }
+    const high = u8.From(info.Firmware >> 8) else error {
+        return
+    }
+    // SAFETY: the socket's reply buffer has six bytes.
+    unsafe {
+        *output = info.Protocol
+        *(output + 1) = info.Width
+        *(output + 2) = info.Height
+        *(output + 3) = info.Levels
+        *(output + 4) = low
+        *(output + 5) = high
+    }
+}
+
+fn loadGroup(buffer *u8) protocol.DecimalResult {
+    // SAFETY: the native read cannot exceed its 8192-byte group buffer.
+    unsafe {
+        const count = usize.From(readFile(cString("/etc/group"), buffer, 8192)) else error {
+            return protocol.DecimalResult { Status = 2 }
+        }
+        return parseGroup(ProfileText { Data = buffer Count = count })
+    }
+}
+
+fn parseGroup(text ProfileText) protocol.DecimalResult {
+    var from usize = 0
+    while from < text.Count {
+        const end = findProfileByte(text, ProfileRange { Start = from End = text.Count }, 10)
+        const field = findProfileByte(text, ProfileRange { Start = from End = end }, 58)
+        const name = ProfileRange { Start = from End = field }
+        from = end + 1
+        // SAFETY: both the field and the group name are readable within their bounds.
+        unsafe {
+            if profileMatches(text, name, cString("singularity-session"), 19) {
+                return groupNumber(text, field, end)
+            }
+        }
+    }
+    protocol.DecimalResult { Status = 2 }
+}
+
+fn groupNumber(text ProfileText, nameEnd usize, lineEnd usize) protocol.DecimalResult {
+    if nameEnd == lineEnd return protocol.DecimalResult { Status = 2 }
+    const password = ProfileRange { Start = nameEnd + 1 End = lineEnd }
+    const colon = findProfileByte(text, password, 58)
+    if colon == lineEnd return protocol.DecimalResult { Status = 2 }
+    const gid = findProfileByte(text, ProfileRange { Start = colon + 1 End = lineEnd }, 58)
+    // SAFETY: the id slice is a bounded field of the original /etc/group line.
+    unsafe {
+        return protocol.ParseDecimal(text.Data + colon + 1, gid - colon - 1)
+    }
+}

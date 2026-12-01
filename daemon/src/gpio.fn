@@ -1,0 +1,135 @@
+package sinty.matrix.daemon
+
+struct GpioLines {
+    Fd i32
+    Outputs u64 = 7
+    Values u64 = 4
+}
+
+extern c fn gpioLinks() *u8 as sinty_matrix_gpio_link_data
+extern c fn gpioReadLink(index u32) i32 as sinty_matrix_gpio_read_link
+extern c fn gpioOpenChip(index u32) i32 as sinty_matrix_gpio_open_chip
+extern c fn gpioRequest(chip i32, clock u32, data u32, reset u32) i32 as sinty_matrix_gpio_request
+extern c fn gpioConfig(fd i32, outputs u64, bits u64, drive bool) bool as sinty_matrix_gpio_config
+extern c fn gpioSet(fd i32, mask u64, bits u64) bool as sinty_matrix_gpio_set
+extern c fn gpioGet(fd i32, mask u64) i32 as sinty_matrix_gpio_get
+extern c fn gpioAttach(&lines GpioLines) *void as sinty_matrix_gpio_attach
+extern c fn gpioImage() *u8 as sinty_matrix_gpio_image
+extern c fn gpioRelease(image *u8) void as sinty_matrix_gpio_release
+extern c fn gpioClose(fd i32) void as sinty_matrix_gpio_close
+extern c fn gpioLog(
+    status i32,
+    controller *const u8,
+    count usize,
+    clock u32,
+    data u32,
+    reset u32
+) void as sinty_matrix_gpio_log
+
+extern c fn GpioSet(&lines GpioLines, mask u64, bits u64) bool as sinty_matrix_gpio_lines_set {
+    lines.Values = (lines.Values & ~mask) | (bits & mask)
+    gpioSet(lines.Fd, mask & lines.Outputs, lines.Values)
+}
+
+extern c fn GpioGet(&lines GpioLines, line u8) i32 as sinty_matrix_gpio_lines_get {
+    const mask u64 = 1 << u64.From(line)
+    gpioGet(lines.Fd, mask)
+}
+
+extern c fn GpioDirection(&lines GpioLines, line u8, drive bool) bool
+as sinty_matrix_gpio_lines_direction {
+    const bit u64 = 1 << u64.From(line)
+    if drive == ((lines.Outputs & bit) != 0) return true
+    if drive {
+        lines.Outputs = lines.Outputs | bit
+    } else {
+        lines.Outputs = lines.Outputs & ~bit
+    }
+    gpioConfig(lines.Fd, lines.Outputs, lines.Values, drive)
+}
+
+extern c fn FlashController(&profile BootProfile) bool as sinty_matrix_daemon_flash {
+    const status = flashProfile(&profile)
+    if status == 0 return true
+    // SAFETY: the profile keeps controller bytes live through the synchronous log write.
+    unsafe {
+        gpioLog(status, profile.Gpio, profile.GpioCount, profile.Clock, profile.Data,
+            profile.Reset)
+    }
+    false
+}
+
+fn flashProfile(&profile BootProfile) i32 {
+    if profile.GpioCount == 0 || profile.FirmwareCount == 0 return 12
+    // SAFETY: the image buffer owns one MiB until release, and profile.Firmware is terminated.
+    unsafe {
+        const image = gpioImage()
+        if isNull(image) return 13
+        const status = flashFile(&profile, image)
+        gpioRelease(image)
+        return status
+    }
+}
+
+fn flashFile(&profile BootProfile, image *u8) i32 {
+    // SAFETY: the image allocation has room for the bounded firmware read.
+    unsafe {
+        const size = usize.From(readFile(profile.Firmware, image, 1048576)) else error {
+            return 14
+        }
+        const chip = findChip(profile.Gpio, profile.GpioCount)
+        if chip < 0 return 0 - chip
+        const fd = gpioRequest(chip, profile.Clock, profile.Data, profile.Reset)
+        if fd < 0 {
+            gpioClose(chip)
+            return 5
+        }
+        var lines = GpioLines { Fd = fd }
+        const pins = gpioAttach(&lines)
+        const status = FlashImage(pins, image, size)
+        gpioClose(fd)
+        gpioClose(chip)
+        return status
+    }
+}
+
+fn findChip(controller *const u8, count usize) i32 {
+    var index u32 = 0
+    while index < 16 {
+        const chip = matchChip(index, controller, count)
+        if chip != -15 return chip
+        index += 1
+    }
+    -15
+}
+
+fn matchChip(index u32, controller *const u8, count usize) i32 {
+    const size = usize.From(gpioReadLink(index)) else error {
+        return -15
+    }
+    if count > 126 return -17
+    const text = ProfileText { Data = gpioLinks() Count = size }
+    if !matchesController(text, controller, count) return -15
+    const fd = gpioOpenChip(index)
+    if fd < 0 return -16
+    fd
+}
+
+fn matchesController(text ProfileText, controller *const u8, count usize) bool {
+    if text.Count < count + 2 return false
+    var index usize = 0
+    const end = text.Count - count - 1
+    while index < end {
+        if pathComponent(text, controller, count, index) return true
+        index += 1
+    }
+    false
+}
+
+fn pathComponent(text ProfileText, controller *const u8, count usize, start usize) bool {
+    if profileByte(text, start) != 47 || profileByte(text, start + count + 1) != 47 {
+        return false
+    }
+    const field = ProfileRange { Start = start + 1 End = start + count + 1 }
+    profileMatches(text, field, controller, count)
+}

@@ -1,0 +1,65 @@
+package sinty.matrix.firmware
+
+struct ScanState {
+    Slot u16 = 0
+    Phase u8 = 0
+}
+
+extern c fn displayWriteFrame(slot u16, value u8) void as sinty_matrix_firmware_write_frame
+extern c fn displayWriteBrightness(level u8) void as sinty_matrix_firmware_write_brightness
+
+extern c fn Scan(&state ScanState, frame u8, limit u8) bool as sinty_matrix_firmware_scan {
+    const capped = frame < limit
+    const level = frame if capped else limit
+    const active = level > state.Phase
+    state.Slot += 1
+    if state.Slot == 104 {
+        state.Slot = 0
+        const last = state.Phase == 6
+        const next = state.Phase + 1
+        state.Phase = 0 if last else next
+    }
+    active
+}
+
+fn displayLevel(value u8) u8 {
+    const below = value < 7
+    value if below else 7
+}
+
+fn writeFrame(payload *const u8) void {
+    var slot u16 = 0
+    // SAFETY: the caller checked that the packet contains all 104 source pixels.
+    unsafe {
+        while slot < 104 {
+            displayWriteFrame(slot, displayLevel(*(payload + usize.From(slot))))
+            slot += 1
+        }
+    }
+}
+
+fn clearFrame() void {
+    var slot u16 = 0
+    while slot < 104 {
+        displayWriteFrame(slot, 0)
+        slot += 1
+    }
+}
+
+extern c fn ApplyFrame(kind u8, payload *const u8, length usize) void
+as sinty_matrix_firmware_apply_frame {
+    if kind == 16 && length == 104 {
+        writeFrame(payload)
+        return
+    }
+    if kind == 17 && length == 1 {
+        // SAFETY: a valid brightness packet supplies one byte.
+        unsafe {
+            displayWriteBrightness(displayLevel(*payload))
+        }
+        return
+    }
+    if kind == 18 {
+        clearFrame()
+    }
+}

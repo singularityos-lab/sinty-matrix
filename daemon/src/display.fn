@@ -1,0 +1,142 @@
+package sinty.matrix.daemon
+
+struct Shown {
+    Frame *u8
+    HaveFrame bool = false
+    Brightness i32 = -1
+}
+
+struct DisplayState {
+    Fd i32
+    Pixels usize
+    Holder i32 = -1
+    Base Shown
+    Held Shown
+}
+
+extern c fn logFrame(status i32) void as sinty_matrix_daemon_log_frame
+
+extern c fn Apply(
+    &state DisplayState,
+    client i32,
+    kind u8,
+    payload *const u8,
+    count usize
+) void as sinty_matrix_daemon_display_apply {
+    if kind == 19 {
+        hold(&state, client, payload, count)
+        return
+    }
+    const fd = state.Fd
+    const pixels = state.Pixels
+    if state.Holder == client {
+        applyShown(&state.Held, fd, pixels, true, kind, payload, count)
+        return
+    }
+    const visible = state.Holder < 0
+    applyShown(&state.Base, fd, pixels, visible, kind, payload, count)
+}
+
+fn hold(&state DisplayState, client i32, payload *const u8, count usize) void {
+    if count != 1 return
+    // SAFETY: the caller provided exactly one byte for the hold command.
+    unsafe {
+        if *payload != 0 {
+            state.Holder = client
+            state.Held.HaveFrame = false
+            state.Held.Brightness = state.Base.Brightness
+            return
+        }
+    }
+    Gone(&state, client)
+}
+
+fn applyShown(
+    &target Shown,
+    fd i32,
+    pixels usize,
+    visible bool,
+    kind u8,
+    payload *const u8,
+    count usize
+) void {
+    if kind == 16 {
+        if count != pixels || count > 255 return
+        storeFrame(&target, payload, count)
+        if visible { emit(fd, kind, payload, count, true) }
+        return
+    }
+    if kind == 17 {
+        if count != 1 return
+        // SAFETY: the brightness payload contains exactly one byte.
+        unsafe { target.Brightness = i32.From(*payload) }
+        if visible { emit(fd, kind, payload, count, false) }
+        return
+    }
+    if kind == 18 {
+        target.HaveFrame = false
+        if visible { emit(fd, kind, target.Frame, 0, false) }
+    }
+}
+
+fn storeFrame(&target Shown, payload *const u8, count usize) void {
+    var index usize = 0
+    // SAFETY: count is at most 255, the capacity of the target frame and input payload.
+    unsafe {
+        while index < count {
+            *(target.Frame + index) = *(payload + index)
+            index += 1
+        }
+    }
+    target.HaveFrame = true
+}
+
+extern c fn Gone(&state DisplayState, client i32) void as sinty_matrix_daemon_display_gone {
+    if state.Holder != client return
+    state.Holder = -1
+    if !state.Base.HaveFrame {
+        emit(state.Fd, 18, state.Base.Frame, 0, false)
+    }
+    Refresh(&state)
+}
+
+extern c fn Refresh(&state DisplayState) void as sinty_matrix_daemon_display_refresh {
+    if state.Holder >= 0 {
+        refreshFrame(state.Fd, state.Pixels, state.Held)
+        return
+    }
+    refreshFrame(state.Fd, state.Pixels, state.Base)
+}
+
+fn refreshFrame(fd i32, pixels usize, target Shown) void {
+    const brightness = u8.From(target.Brightness)
+    match brightness {
+        Ok(value): { emitBrightness(fd, value) }
+        Err(_): {}
+    }
+    if target.HaveFrame {
+        emit(fd, 16, target.Frame, pixels, false)
+    }
+}
+
+struct BrightnessByte {
+    Value u8
+}
+
+extern c fn transmitBrightness(
+    fd i32,
+    &byte BrightnessByte
+) void as sinty_matrix_daemon_transmit_brightness
+
+fn emitBrightness(fd i32, value u8) void {
+    var byte = BrightnessByte { Value = value }
+    transmitBrightness(fd, &byte)
+}
+
+fn emit(fd i32, kind u8, payload *const u8, count usize, report bool) void {
+    // SAFETY: payload is borrowed through the synchronous serial write.
+    unsafe {
+        const status = Send(fd, kind, payload, count)
+        if report && status != 0 { logFrame(status) }
+    }
+}

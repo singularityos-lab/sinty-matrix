@@ -1,0 +1,51 @@
+package sinty.matrix.firmware
+
+import sinty.matrix.protocol
+
+extern c fn firmwareTxBuffer() *u8 as sinty_matrix_firmware_tx_buffer
+extern c fn firmwareInfoBuffer() *u8 as sinty_matrix_firmware_info_buffer
+extern c fn firmwareSendByte(byte u8) void as sinty_matrix_firmware_send_byte
+
+extern c fn Receive(
+    buffer *u8,
+    &parser protocol.MatrixParser,
+    byte u8,
+    version u16
+) void as sinty_matrix_firmware_receive {
+    // SAFETY: buffer has 260 bytes. Push checks the frame before decoding.
+    unsafe {
+        if !protocol.Push(buffer, &parser, byte) return
+        const kind = *(buffer + 2)
+        if kind == 1 {
+            replyInfo(version)
+            return
+        }
+        ApplyFrame(kind, buffer + 4, usize.From(*(buffer + 3)))
+    }
+}
+
+fn replyInfo(version u16) void {
+    const low = u8.From(version & 255) else error {
+        return
+    }
+    const high = u8.From(version >> 8) else error {
+        return
+    }
+    // SAFETY: the foreground loop owns the separate six-byte info and 260-byte TX buffers.
+    unsafe {
+        const info = firmwareInfoBuffer()
+        *info = 1
+        *(info + 1) = 13
+        *(info + 2) = 8
+        *(info + 3) = 8
+        *(info + 4) = low
+        *(info + 5) = high
+        const packet = firmwareTxBuffer()
+        const count = protocol.Encode(packet, 260, 129, info, 6)
+        var index usize = 0
+        while index < count {
+            firmwareSendByte(*(packet + index))
+            index += 1
+        }
+    }
+}

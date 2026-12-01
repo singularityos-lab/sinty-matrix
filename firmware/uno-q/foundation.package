@@ -1,0 +1,9 @@
+format foundation.package/v1
+name sinty.matrix.firmware
+version 0.1.0
+language 1
+fcs standard
+source src
+native_library c
+native_name sinty_matrix_firmware
+dependency sinty.matrix.protocol 0.1.0 path ../../proto

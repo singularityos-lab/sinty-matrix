@@ -1,0 +1,169 @@
+package sinty.matrix.ctl
+
+import sinty.matrix.protocol
+
+extern c fn ctlOpen() i32 as sinty_matrix_ctl_open
+extern c fn ctlSend(fd i32, kind u8, payload *const u8, count usize) bool as sinty_matrix_ctl_send
+extern c fn ctlReceive(fd i32, buffer *u8) i32 as sinty_matrix_ctl_receive
+extern c fn ctlShow(
+    width u8,
+    height u8,
+    levels u8,
+    version u8,
+    firmware u16
+) void as sinty_matrix_ctl_show
+extern c fn ctlError(message *const u8) i32 as sinty_matrix_ctl_error
+extern c fn ctlUsage() i32 as sinty_matrix_ctl_usage
+extern c fn ctlSleep() void as sinty_matrix_ctl_sleep
+extern c fn ctlEqual(left *const u8, right *const u8) i32 as sinty_matrix_ctl_compare
+
+extern c fn Run(
+    command *const u8,
+    argument *const u8,
+    incoming *u8,
+    pixels *u8
+) i32 as sinty_matrix_ctl_run {
+    // SAFETY: the C entry point owns argv and both buffers throughout execution.
+    unsafe {
+        if isNull(command) return ctlUsage()
+        const fd = ctlOpen()
+        if fd == -1 return ctlError(cString("socket"))
+        if fd == -2 {
+            const message = cString(
+                "/run/sinty-matrix/socket is not reachable, is sinty-matrixd running?"
+            )
+            return ctlError(message)
+        }
+        if !ctlSend(fd, 1, incoming, 0) return ctlError(cString("send"))
+        const received = ctlReceive(fd, incoming)
+        if received < 1 return ctlError(cString("no answer"))
+        if received < 7 {
+            return ctlError(cString("the service runs, but the matrix controller does not answer"))
+        }
+        const info = protocol.DecodeInfo(incoming + 1)
+        if pixelCount(info) > 1024 return ctlError(cString("matrix too large"))
+        return dispatch(fd, command, argument, pixels, info)
+    }
+}
+
+fn pixelCount(info protocol.MatrixInfo) usize {
+    usize.From(info.Width) * usize.From(info.Height)
+}
+
+fn dispatch(
+    fd i32,
+    command *const u8,
+    argument *const u8,
+    pixels *u8,
+    info protocol.MatrixInfo
+) i32 {
+    // SAFETY: the input is an argv string and constants are terminated.
+    unsafe {
+        if ctlEqual(command, cString("info")) == 0 {
+            ctlShow(info.Width, info.Height, info.Levels, info.Protocol, info.Firmware)
+            return 0
+        }
+        if ctlEqual(command, cString("clear")) == 0 return send(fd, 18, pixels, 0)
+        if ctlEqual(command, cString("brightness")) == 0 return brightness(fd, argument, pixels)
+        if ctlEqual(command, cString("fill")) == 0 {
+            return fill(fd, argument, pixels, pixelCount(info))
+        }
+        if ctlEqual(command, cString("levels")) == 0 return levels(fd, pixels, info)
+        if ctlEqual(command, cString("demo")) == 0 return demo(fd, argument, pixels, info)
+    }
+    ctlUsage()
+}
+
+fn send(fd i32, kind u8, buffer *const u8, count usize) i32 {
+    // SAFETY: buffer lives for this send, and the caller bounds count by its capacity.
+    unsafe {
+        if !ctlSend(fd, kind, buffer, count) return ctlError(cString("send"))
+    }
+    0
+}
+
+fn brightness(fd i32, argument *const u8, pixels *u8) i32 {
+    match parseLevel(argument) {
+        None: { return ctlUsage() }
+        Some(value): {
+            // SAFETY: the pixel buffer contains at least one byte.
+            unsafe { *pixels = value }
+            return send(fd, 17, pixels, 1)
+        }
+    }
+    2
+}
+
+fn fill(fd i32, argument *const u8, pixels *u8, count usize) i32 {
+    match parseLevel(argument) {
+        None: { return ctlUsage() }
+        Some(value): {
+            // SAFETY: Run bounds the matrix to the pixel buffer capacity.
+            unsafe {
+                var index usize = 0
+                while index < count {
+                    *(pixels + index) = value
+                    index += 1
+                }
+            }
+            return send(fd, 16, pixels, count)
+        }
+    }
+    2
+}
+
+fn levels(fd i32, pixels *u8, info protocol.MatrixInfo) i32 {
+    writePattern(pixels, info, false, 0)
+    send(fd, 16, pixels, pixelCount(info))
+}
+
+fn demo(fd i32, argument *const u8, pixels *u8, info protocol.MatrixInfo) i32 {
+    match secondsFor(argument) {
+        None: { return ctlUsage() }
+        Some(seconds): {
+            var step u32 = 0
+            const last = seconds * 25
+            while step < last {
+                writePattern(pixels, info, true, usize.From(step))
+                const result = send(fd, 16, pixels, pixelCount(info))
+                if result != 0 return result
+                ctlSleep()
+                step += 1
+            }
+        }
+    }
+    0
+}
+
+fn writePattern(pixels *u8, info protocol.MatrixInfo, animate bool, step usize) void {
+    const width = usize.From(info.Width)
+    const height = usize.From(info.Height)
+    var y usize = 0
+    // SAFETY: width * height was checked against the capacity before dispatch.
+    unsafe {
+        while y < height {
+            var x usize = 0
+            while x < width {
+                *(pixels + y * width + x) = patternValue(width, height, x, y, animate, step)
+                x += 1
+            }
+            y += 1
+        }
+    }
+}
+
+fn patternValue(width usize, height usize, x usize, y usize, animate bool, step usize) u8 {
+    if animate {
+        const distance = (x + y + step) % (width + height)
+        if distance >= 8 return 0
+        const maximum usize = 7
+        const level = u8.From(maximum - distance) else error {
+            return 0
+        }
+        return level
+    }
+    const level = u8.From(x * 8 / width) else error {
+        return 0
+    }
+    level
+}

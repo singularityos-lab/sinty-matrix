@@ -1,0 +1,16 @@
+format foundation.package/v1
+name sinty.matrix.daemon
+version 0.1.0
+language 1
+fcs standard
+source src
+native_library c
+native_name sinty_matrix_daemon
+dependency sinty.matrix.protocol 0.1.0 path ../proto
+foreign c sinty_matrix_daemon_native 0.1.0 path native abi c/v1
+native_source native/serial.c
+native_source native/socket.c
+native_source native/attempts.c
+native_source native/startup.c
+native_source native/swd.c
+native_source native/gpio.c

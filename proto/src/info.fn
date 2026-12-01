@@ -1,0 +1,22 @@
+package sinty.matrix.protocol
+
+struct MatrixInfo {
+    Protocol u8
+    Width u8
+    Height u8
+    Levels u8
+    Firmware u16
+}
+
+fn DecodeInfo(data *const u8) MatrixInfo {
+    // SAFETY: the caller checked that the six-byte info payload is available.
+    unsafe {
+        return MatrixInfo {
+            Protocol = *data
+            Width = *(data + 1)
+            Height = *(data + 2)
+            Levels = *(data + 3)
+            Firmware = u16.From(*(data + 4)) | (u16.From(*(data + 5)) << 8)
+        }
+    }
+}

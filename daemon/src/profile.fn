@@ -1,0 +1,127 @@
+package sinty.matrix.daemon
+
+import sinty.matrix.protocol
+
+struct ProfileRange {
+    Start usize = 0
+    End usize = 0
+}
+
+struct ParsedProfile {
+    Serial ProfileRange
+    Gpio ProfileRange
+    Firmware ProfileRange
+    Clock u32 = 0
+    Data u32 = 0
+    Reset u32 = 0
+}
+
+struct ProfileText {
+    Data *const u8
+    Count usize
+}
+
+extern c fn ParseProfile(
+    data *const u8,
+    count usize,
+    &profile ParsedProfile
+) i32 as sinty_matrix_parse_profile {
+    const text = ProfileText { Data = data Count = count }
+    var cursor usize = 0
+    while cursor < text.Count {
+        const stop = findProfileByte(text, ProfileRange { Start = cursor End = text.Count }, 10)
+        const line = trimProfile(text, ProfileRange { Start = cursor End = stop }, true)
+        cursor = stop + 1
+        if line.Start == line.End || profileByte(text, line.Start) == 35 continue
+        const status = parseProfileLine(text, line, &profile)
+        if status != 0 return status
+    }
+    if profile.Serial.Start == profile.Serial.End return 1
+    0
+}
+
+fn profileByte(text ProfileText, index usize) u8 {
+    // SAFETY: indices are bounded by the current range within text.
+    unsafe { return *(text.Data + index) }
+}
+
+fn findProfileByte(text ProfileText, range ProfileRange, byte u8) usize {
+    var index = range.Start
+    while index < range.End {
+        if profileByte(text, index) == byte return index
+        index += 1
+    }
+    range.End
+}
+
+fn profileSpace(byte u8, carriage bool) bool {
+    byte == 32 || byte == 9 || (carriage && byte == 13)
+}
+
+fn trimProfile(text ProfileText, range ProfileRange, carriage bool) ProfileRange {
+    var first = range.Start
+    var last = range.End
+    while first < last && profileSpace(profileByte(text, first), carriage) {
+        first += 1
+    }
+    while last > first && profileSpace(profileByte(text, last - 1), carriage) {
+        last -= 1
+    }
+    ProfileRange { Start = first End = last }
+}
+
+fn parseProfileLine(text ProfileText, line ProfileRange, &profile ParsedProfile) i32 {
+    const split = findProfileByte(text, line, 61)
+    if split == line.End return 1
+    const key = trimProfile(text, ProfileRange { Start = line.Start End = split }, false)
+    const value = trimProfile(text, ProfileRange { Start = split + 1 End = line.End }, false)
+    const field = profileField(text, key)
+    if field > 3 return profileNumber(text, value, field, &profile)
+    if field == 1 { profile.Serial = value }
+    if field == 2 { profile.Gpio = value }
+    if field == 3 { profile.Firmware = value }
+    0
+}
+
+fn profileField(text ProfileText, key ProfileRange) i32 {
+    // SAFETY: field names are terminated static literals.
+    unsafe {
+        if profileMatches(text, key, cString("serial"), 6) return 1
+        if profileMatches(text, key, cString("gpio"), 4) return 2
+        if profileMatches(text, key, cString("firmware"), 8) return 3
+        if profileMatches(text, key, cString("swclk"), 5) return 4
+        if profileMatches(text, key, cString("swdio"), 5) return 5
+        if profileMatches(text, key, cString("reset"), 5) return 6
+    }
+    0
+}
+
+fn profileMatches(text ProfileText, field ProfileRange, key *const u8, count usize) bool {
+    if field.End - field.Start != count return false
+    var index usize = 0
+    // SAFETY: the names and field both contain count readable bytes.
+    unsafe {
+        while index < count {
+            if profileByte(text, field.Start + index) != *(key + index) return false
+            index += 1
+        }
+    }
+    true
+}
+
+fn profileNumber(
+    text ProfileText,
+    value ProfileRange,
+    field i32,
+    &profile ParsedProfile
+) i32 {
+    // SAFETY: value describes a range in the still-live input buffer.
+    unsafe {
+        const number = protocol.ParseDecimal(text.Data + value.Start, value.End - value.Start)
+        if number.Status != 0 return number.Status
+        if field == 4 { profile.Clock = number.Value }
+        if field == 5 { profile.Data = number.Value }
+        if field == 6 { profile.Reset = number.Value }
+    }
+    0
+}

@@ -7,8 +7,8 @@ Thanks for your interest in contributing!
 ```bash
 git clone https://github.com/singularityos-lab/sinty-matrix
 cd sinty-matrix
-zig build
-zig build test
+make
+make test
 ```
 
 ## Guidelines

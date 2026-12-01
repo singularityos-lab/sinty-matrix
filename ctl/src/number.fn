@@ -1,0 +1,62 @@
+package sinty.matrix.ctl
+
+fn secondsFor(argument *const u8) Option<u32> {
+    // SAFETY: a present argument points to an argv string.
+    unsafe {
+        if isNull(argument) return .Some(20)
+    }
+    parseDecimal(argument)
+}
+
+fn parseLevel(argument *const u8) Option<u8> {
+    match parseDecimal(argument) {
+        None: { return .None }
+        Some(value): {
+            if value > 7 return .None
+            const level = u8.From(value) else error {
+                return .None
+            }
+            return .Some(level)
+        }
+    }
+    .None
+}
+
+fn parseDecimal(argument *const u8) Option<u32> {
+    // SAFETY: argv strings are terminated. A missing or empty argument has no digits.
+    unsafe {
+        if isNull(argument) return .None
+        const sign = *argument
+        var digits = argument
+        if sign == 43 || sign == 45 {
+            digits = argument + 1
+        }
+        match decimalMagnitude(digits) {
+            None: { return .None }
+            Some(value): {
+                if sign == 45 && value != 0 return .None
+                return .Some(value)
+            }
+        }
+    }
+    .None
+}
+
+fn decimalMagnitude(argument *const u8) Option<u32> {
+    // SAFETY: the loop stops at the string terminator.
+    unsafe {
+        if *argument < 48 || *argument > 57 return .None
+        var index usize = 0
+        var value u32 = 0
+        while *(argument + index) != 0 {
+            const byte = *(argument + index)
+            index += 1
+            if byte == 95 && *(argument + index) != 0 continue
+            if byte < 48 || byte > 57 return .None
+            const digit = u32.From(byte - 48)
+            if value > (4294967295 - digit) / 10 return .None
+            value = value * 10 + digit
+        }
+        return .Some(value)
+    }
+}

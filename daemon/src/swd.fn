@@ -1,0 +1,166 @@
+package sinty.matrix.daemon
+
+struct SwdWord {
+    Status i32 = 0
+    Value u32 = 0
+}
+
+extern c fn setPins(pins *void, mask u64, value u64) bool as sinty_matrix_swd_set
+extern c fn getPin(pins *void, line u8) i32 as sinty_matrix_swd_get
+extern c fn setDirection(pins *void, line u8, output bool) bool as sinty_matrix_swd_direction
+
+extern c fn SwdRequest(ap bool, read bool, address u8) u8 as sinty_matrix_swd_request {
+    const apBit u8 = 1 if ap else 0
+    const readBit u8 = 1 if read else 0
+    const addressBits = (address >> 2) & 3
+    const parity = (apBit ^ readBit ^ addressBits ^ (addressBits >> 1)) & 1
+    129 | (apBit << 1) | (readBit << 2) | (addressBits << 3) | (parity << 5)
+}
+
+extern c fn SwdReset(pins *void, held bool) bool as sinty_matrix_swd_reset {
+    const level u64 = 0 if held else 4
+    setPins(pins, 4, level)
+}
+
+extern c fn SwdLineReset(pins *void) bool as sinty_matrix_swd_line_reset {
+    if !drive(pins, true) return false
+    sendBits(pins, 18446744073709551615, 56)
+}
+
+extern c fn SwdConnect(pins *void, &reply SwdWord) void as sinty_matrix_swd_connect {
+    reply = connectDevice(pins)
+}
+
+fn connectDevice(pins *void) SwdWord {
+    if !SwdLineReset(pins) || !sendBits(pins, 59294, 16) {
+        return SwdWord { Status = 5 }
+    }
+    if !SwdLineReset(pins) || !sendBits(pins, 0, 8) {
+        return SwdWord { Status = 5 }
+    }
+    readSwd(pins, false, 0)
+}
+
+fn drive(pins *void, output bool) bool {
+    setDirection(pins, 1, output)
+}
+
+fn putBit(pins *void, bit bool) bool {
+    const level u64 = 2 if bit else 0
+    setPins(pins, 3, level) && setPins(pins, 1, 1)
+}
+
+fn senseBit(pins *void) i32 {
+    if !setPins(pins, 1, 0) return -1
+    const value = getPin(pins, 1)
+    if value < 0 || !setPins(pins, 1, 1) return -1
+    value
+}
+
+fn sendBits(pins *void, data u64, count u32) bool {
+    var value = data
+    var index u32 = 0
+    while index < count {
+        if !putBit(pins, (value & 1) != 0) return false
+        value = value >> 1
+        index += 1
+    }
+    true
+}
+
+fn parityOf(input u32) bool {
+    var value = input
+    var odd = false
+    while value != 0 {
+        odd = !odd
+        value = value & (value - 1)
+    }
+    odd
+}
+
+fn readAck(pins *void) i32 {
+    var bit i32 = 0
+    var ack i32 = 0
+    while bit < 3 {
+        const value = senseBit(pins)
+        if value < 0 return -1
+        ack = ack | (value << bit)
+        bit += 1
+    }
+    ack
+}
+
+fn beginTransfer(pins *void, ap bool, read bool, address u8) i32 {
+    if !drive(pins, true) return -1
+    if !sendBits(pins, u64.From(SwdRequest(ap, read, address)), 8) return -1
+    if !drive(pins, false) || senseBit(pins) < 0 return -1
+    readAck(pins)
+}
+
+fn takeTurn(pins *void) bool {
+    senseBit(pins) >= 0 && drive(pins, true)
+}
+
+fn rejected(ack i32) i32 {
+    const fault = ack == 4
+    1 if fault else 2
+}
+
+extern c fn SwdRead(pins *void, ap bool, address u8, &reply SwdWord) void as sinty_matrix_swd_read {
+    reply = readSwd(pins, ap, address)
+}
+
+fn readSwd(pins *void, ap bool, address u8) SwdWord {
+    var tries u32 = 0
+    while tries < 100 {
+        const ack = beginTransfer(pins, ap, true, address)
+        if ack < 0 return SwdWord { Status = 5 }
+        if ack == 1 return receiveWord(pins)
+        if !takeTurn(pins) || !sendBits(pins, 0, 8) return SwdWord { Status = 5 }
+        if ack != 2 return SwdWord { Status = rejected(ack) }
+        tries += 1
+    }
+    SwdWord { Status = 4 }
+}
+
+fn receiveWord(pins *void) SwdWord {
+    var value u32 = 0
+    var index u32 = 0
+    while index < 32 {
+        const state = senseBit(pins)
+        const bit = u32.From(state) else error {
+            return SwdWord { Status = 5 }
+        }
+        value = value | (bit << index)
+        index += 1
+    }
+    validateWord(pins, value)
+}
+
+fn validateWord(pins *void, value u32) SwdWord {
+    const parity = senseBit(pins)
+    if parity < 0 return SwdWord { Status = 5 }
+    if !takeTurn(pins) || !sendBits(pins, 0, 8) return SwdWord { Status = 5 }
+    if parityOf(value) != (parity != 0) return SwdWord { Status = 3 }
+    SwdWord { Value = value }
+}
+
+extern c fn SwdWrite(pins *void, ap bool, address u8, value u32) i32 as sinty_matrix_swd_write {
+    var tries u32 = 0
+    while tries < 100 {
+        const ack = beginTransfer(pins, ap, false, address)
+        if ack < 0 || !takeTurn(pins) return 5
+        if ack == 1 return sendWord(pins, value)
+        if !sendBits(pins, 0, 8) return 5
+        if ack != 2 return rejected(ack)
+        tries += 1
+    }
+    4
+}
+
+fn sendWord(pins *void, value u32) i32 {
+    if !sendBits(pins, u64.From(value), 32) return 5
+    if !putBit(pins, parityOf(value)) return 5
+    if !sendBits(pins, 0, 8) return 5
+    0
+}

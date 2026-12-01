@@ -1,0 +1,100 @@
+package sinty.matrix.daemon
+
+import sinty.matrix.protocol
+
+struct SocketDevice {
+    Parser protocol.MatrixParser
+    Display DisplayState
+    Frame *u8
+    Info *const u8
+    Online bool
+}
+
+extern c fn socketOpen(group u32, known bool) i32 as sinty_matrix_socket_open
+extern c fn socketPoll(listener i32, serial i32, clients usize) i32 as sinty_matrix_socket_poll
+extern c fn socketReady(index usize) bool as sinty_matrix_socket_ready
+extern c fn socketFd(index usize) i32 as sinty_matrix_socket_fd
+extern c fn socketAccept(listener i32, index usize) bool as sinty_matrix_socket_accept
+extern c fn socketDrop(index usize, tail usize) void as sinty_matrix_socket_drop
+extern c fn socketInput() *u8 as sinty_matrix_socket_input
+extern c fn socketReceive(fd i32) i32 as sinty_matrix_socket_receive
+extern c fn socketReply(
+    fd i32,
+    kind u8,
+    payload *const u8,
+    count usize
+) void as sinty_matrix_socket_reply
+
+extern c fn Serve(&device SocketDevice, group u32, groupKnown bool) i32
+as sinty_matrix_daemon_serve {
+    const listener = socketOpen(group, groupKnown)
+    if listener < 0 return listener
+    const serial = device.Display.Fd
+    var clients usize = 0
+    while true {
+        const ready = socketPoll(listener, serial, clients)
+        if ready < 0 continue
+        if ready == 0 {
+            if device.Online { Refresh(&device.Display) }
+            continue
+        }
+        drainReady(&device, serial)
+        clients = serveClients(&device, clients)
+        if socketReady(0) && clients < 16 && socketAccept(listener, clients + 2) {
+            clients += 1
+        }
+    }
+    0
+}
+
+fn drainReady(&device SocketDevice, serial i32) void {
+    if device.Online && socketReady(1) {
+        const frame = device.Frame
+        // SAFETY: the serial endpoint owns a 260-byte frame buffer.
+        unsafe { Drain(serial, frame, &device.Parser) }
+    }
+}
+
+fn serveClients(&device SocketDevice, active usize) usize {
+    var clients = active
+    var index usize = 2
+    while index < clients + 2 {
+        if !socketReady(index) {
+            index += 1
+            continue
+        }
+        if serveClient(&device, socketFd(index)) {
+            index += 1
+        } else {
+            socketDrop(index, clients + 1)
+            clients -= 1
+        }
+    }
+    clients
+}
+
+fn serveClient(&device SocketDevice, fd i32) bool {
+    const count = socketReceive(fd)
+    if count <= 0 {
+        if device.Online { Gone(&device.Display, fd) }
+        return false
+    }
+    const size = usize.From(count) else error {
+        return false
+    }
+    // SAFETY: socketReceive fills at most 256 bytes in its live input buffer.
+    unsafe {
+        const data = socketInput()
+        const kind = *data
+        if kind == 1 {
+            const online = device.Online
+            const length usize = 6 if online else 0
+            socketReply(fd, 129, device.Info, length)
+        } else {
+            if device.Online {
+                Apply(&device.Display, fd, kind, data + 1, size - 1)
+            }
+        }
+    }
+    true
+}

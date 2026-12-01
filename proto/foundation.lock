@@ -1,0 +1,4 @@
+format foundation.lock/v1
+root sinty.matrix.protocol 0.1.0
+target linux
+native c sinty_matrix_protocol - sha256:1285f9d0690ac1491c7cdddf14032919f318593d5989bbdd052ddc65cb2fdb56

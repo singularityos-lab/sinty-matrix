@@ -1,0 +1,6 @@
+format foundation.lock/v1
+root sinty.matrix.ctl 0.1.0
+target linux
+native c sinty_matrix_ctl - sha256:af8f6dabc0d0e8a8ec89eb79f4504d33e577b2336d64255bb7ef3953c26e9f2e
+package sinty.matrix.protocol 0.1.0 sha256:915494feb7daf56b637f6c9511003d51c09674dc062717255c92f1260cf1238a path ../proto
+edge sinty.matrix.ctl sinty.matrix.protocol

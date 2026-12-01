@@ -1,0 +1,44 @@
+package sinty.matrix.protocol
+
+struct DecimalResult {
+    Status i32 = 0
+    Value u32 = 0
+}
+
+fn ParseDecimal(data *const u8, count usize) DecimalResult {
+    if count == 0 return DecimalResult { Status = 2 }
+    // SAFETY: count bounds all digit reads and is nonzero.
+    unsafe {
+        const first = *data
+        if first == 43 || first == 45 {
+            return decimalDigits(data + 1, count - 1, first == 45)
+        }
+    }
+    decimalDigits(data, count, false)
+}
+
+fn decimalDigits(data *const u8, count usize, negative bool) DecimalResult {
+    if count == 0 return DecimalResult { Status = 2 }
+    // SAFETY: the two endpoints and the loop are within the source span.
+    unsafe {
+        if *data == 95 || *(data + count - 1) == 95 {
+            return DecimalResult { Status = 2 }
+        }
+        var index usize = 0
+        var value u32 = 0
+        while index < count {
+            const byte = *(data + index)
+            index += 1
+            if byte == 95 continue
+            if byte < 48 || byte > 57 return DecimalResult { Status = 2 }
+            const digit = u32.From(byte - 48)
+            if decimalOverflow(value, digit, negative) return DecimalResult { Status = 3 }
+            value = value * 10 + digit
+        }
+        return DecimalResult { Value = value }
+    }
+}
+
+fn decimalOverflow(value u32, digit u32, negative bool) bool {
+    (negative && digit != 0) || value > (4294967295 - digit) / 10
+}

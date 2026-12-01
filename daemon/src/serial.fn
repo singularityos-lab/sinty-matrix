@@ -1,0 +1,147 @@
+package sinty.matrix.daemon
+
+import sinty.matrix.protocol
+
+struct SerialReply {
+    Info protocol.MatrixInfo
+    Found bool = false
+}
+
+extern c fn serialInput() *u8 as sinty_matrix_serial_input
+extern c fn serialOutput() *u8 as sinty_matrix_serial_output
+extern c fn serialRead(fd i32) i32 as sinty_matrix_serial_read
+extern c fn serialWrite(
+    fd i32,
+    data *const u8,
+    count usize
+) i32 as sinty_matrix_serial_write
+extern c fn serialPoll(fd i32, writable bool, waitMs i32) void as sinty_matrix_serial_poll
+
+extern c fn Send(
+    fd i32,
+    kind u8,
+    payload *const u8,
+    count usize
+) i32 as sinty_matrix_serial_send {
+    // SAFETY: the single-threaded daemon owns the output buffer throughout this send.
+    unsafe {
+        const output = serialOutput()
+        const size = protocol.Encode(output, 260, kind, payload, count)
+        if size == 0 return 2
+        return writePacket(fd, output, size)
+    }
+}
+
+struct SerialProgress {
+    Offset usize = 0
+    Stalls u32 = 0
+}
+
+fn writePacket(fd i32, output *const u8, size usize) i32 {
+    var position = SerialProgress {}
+    while position.Offset < size {
+        const result = writeStep(fd, output, size, &position)
+        if result != 0 return result
+    }
+    0
+}
+
+fn writeStep(fd i32, output *const u8, size usize, &position SerialProgress) i32 {
+    // SAFETY: position.Offset is inside the encoded frame and writes are bounded by size.
+    unsafe {
+        const sent = serialWrite(fd, output + position.Offset, size - position.Offset)
+        if sent == -2 return 0
+        if sent == -3 return waitWritable(fd, &position)
+        const written = usize.From(sent) else error {
+            return 2
+        }
+        position.Offset += written
+    }
+    0
+}
+
+fn waitWritable(fd i32, &position SerialProgress) i32 {
+    position.Stalls += 1
+    if position.Stalls > 200 return 1
+    serialPoll(fd, true, 10)
+    0
+}
+
+fn receive(
+    fd i32,
+    frame *u8,
+    &parser protocol.MatrixParser,
+    &reply SerialReply,
+    readInfo bool
+) void {
+    // SAFETY: the input buffer belongs to this synchronous read loop.
+    unsafe {
+        const input = serialInput()
+        while true {
+            const count = usize.From(serialRead(fd)) else error {
+                return
+            }
+            if count == 0 return
+            consume(frame, &parser, input, count, &reply, readInfo)
+        }
+    }
+}
+
+fn consume(
+    frame *u8,
+    &parser protocol.MatrixParser,
+    input *const u8,
+    count usize,
+    &reply SerialReply,
+    readInfo bool
+) void {
+    var index usize = 0
+    // SAFETY: input has count readable bytes and frame is a 260-byte parser buffer.
+    unsafe {
+        while index < count {
+            const complete = protocol.Push(frame, &parser, *(input + index))
+            index += 1
+            if !complete || !readInfo continue
+            if *(frame + 2) != 129 || *(frame + 3) != 6 continue
+            reply.Info = protocol.DecodeInfo(frame + 4)
+            reply.Found = true
+        }
+    }
+}
+
+fn emptyReply() SerialReply {
+    SerialReply {
+        Info = protocol.MatrixInfo { Protocol = 0 Width = 0 Height = 0 Levels = 0 Firmware = 0 }
+    }
+}
+
+extern c fn Drain(
+    fd i32,
+    frame *u8,
+    &parser protocol.MatrixParser
+) void as sinty_matrix_serial_drain {
+    var reply = emptyReply()
+    receive(fd, frame, &parser, &reply, false)
+}
+
+extern c fn Ask(
+    fd i32,
+    frame *u8,
+    &parser protocol.MatrixParser,
+    waitMs i32,
+    &reply SerialReply
+) bool as sinty_matrix_serial_ask {
+    reply = emptyReply()
+    receive(fd, frame, &parser, &reply, true)
+    // SAFETY: the empty hello frame does not read the payload buffer.
+    unsafe {
+        if Send(fd, 1, frame, 0) != 0 return false
+    }
+    var waited i32 = 0
+    while waited < waitMs && !reply.Found {
+        serialPoll(fd, false, 20)
+        receive(fd, frame, &parser, &reply, true)
+        waited += 20
+    }
+    reply.Found
+}

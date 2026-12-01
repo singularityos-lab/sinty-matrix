@@ -1,0 +1,81 @@
+package sinty.matrix.protocol
+
+struct MatrixParser {
+    Length usize = 0
+}
+
+extern c fn Crc8(data *const u8, count usize) u8 as sinty_matrix_crc8 {
+    crc8(data, count)
+}
+
+fn crc8(data *const u8, count usize) u8 {
+    var crc u8 = 0
+    var index usize = 0
+    // SAFETY: count bounds all reads from the caller's payload.
+    unsafe {
+        while index < count {
+            crc = crc ^ *(data + index)
+            var bit u8 = 0
+            while bit < 8 {
+                crc = ((crc & 127) << 1) ^ ((crc >> 7) * 7)
+                bit += 1
+            }
+            index += 1
+        }
+    }
+    crc
+}
+
+extern c fn Encode(
+    output *u8,
+    capacity usize,
+    kind u8,
+    payload *const u8,
+    count usize
+) usize as sinty_matrix_encode {
+    if count > 255 || capacity < count + 5 return 0
+    const length = u8.From(count) else error {
+        return 0
+    }
+    // SAFETY: the output includes the full frame and the input has count readable bytes.
+    unsafe {
+        *output = 165
+        *(output + 1) = 90
+        *(output + 2) = kind
+        *(output + 3) = length
+        var index usize = 0
+        while index < count {
+            *(output + 4 + index) = *(payload + index)
+            index += 1
+        }
+        *(output + 4 + count) = crc8(output + 2, count + 2)
+    }
+    count + 5
+}
+
+extern c fn Push(
+    buffer *u8,
+    &parser MatrixParser,
+    byte u8
+) bool as sinty_matrix_push {
+    // SAFETY: buffer has 260 bytes and Length is advanced only up to the encoded frame size.
+    unsafe {
+        if parser.Length < 2 {
+            const start = parser.Length == 0
+            const expected u8 = 165 if start else 90
+            if byte != expected {
+                const resync = byte == 165
+                parser.Length = 1 if resync else 0
+                return false
+            }
+        }
+        *(buffer + parser.Length) = byte
+        parser.Length += 1
+        if parser.Length < 4 return false
+        const count = usize.From(*(buffer + 3))
+        const need = count + 5
+        if parser.Length < need return false
+        parser.Length = 0
+        return crc8(buffer + 2, count + 2) == *(buffer + need - 1)
+    }
+}
