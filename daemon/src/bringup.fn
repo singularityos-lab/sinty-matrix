@@ -4,8 +4,9 @@ import sinty.matrix.protocol
 
 extern c fn attemptsText() *u8 as sinty_matrix_attempts_text
 extern c fn attemptsRead() i32 as sinty_matrix_attempts_read
-extern c fn attemptsWrite(count u32) void as sinty_matrix_attempts_write
-extern c fn attemptLog(event i32, count u32, version u16) void as sinty_matrix_attempts_log
+extern c fn writeAttemptText(text *const u8) void as sinty_matrix_attempts_write
+extern c fn logText() *u8 as sinty_matrix_attempts_log_text
+extern c fn logLine(line *const u8) void as sinty_matrix_attempts_log
 
 extern c fn BringUp(
     fd i32,
@@ -21,11 +22,11 @@ extern c fn BringUp(
     }
     const previous = attempts()
     if previous >= 3 {
-        attemptLog(1, previous, version)
+        logAttemptLimit(previous, version)
         return false
     }
     attemptsWrite(previous + 1)
-    attemptLog(2, previous, version)
+    logFlash(version)
     // The profile remains live for the complete flash request.
     if !FlashController(&profile) return false
     var retries u32 = 0
@@ -36,8 +37,59 @@ extern c fn BringUp(
         }
         retries += 1
     }
-    attemptLog(3, previous, version)
+    logNoAnswer()
     false
+}
+
+fn attemptsWrite(count u32) void {
+    // SAFETY: the synchronous adapter owns a 16-byte counter buffer.
+    unsafe {
+        const text = attemptsText()
+        const end = protocol.AppendDecimal(text, count)
+        const last = protocol.AppendText(end, cString("\n"))
+        *last = 0
+        writeAttemptText(text)
+    }
+}
+
+fn logAttemptLimit(count u32, version u16) void {
+    // SAFETY: the synchronous adapter owns a 128-byte log buffer.
+    unsafe {
+        const line = logText()
+        var end = protocol.AppendText(line, cString("sinty-matrixd: "))
+        end = protocol.AppendDecimal(end, count)
+        end = protocol.AppendText(end, cString(" flash attempts did not bring up firmware "))
+        end = protocol.AppendDecimal(end, u32.From(version))
+        end = protocol.AppendText(end, cString("; the next boot tries again\n"))
+        *end = 0
+        logLine(line)
+    }
+}
+
+fn logFlash(version u16) void {
+    // SAFETY: the flash message fits in the 128-byte log buffer.
+    unsafe {
+        const line = logText()
+        var end = protocol.AppendText(
+            line, cString("sinty-matrixd: flashing the matrix controller with firmware ")
+        )
+        end = protocol.AppendDecimal(end, u32.From(version))
+        end = protocol.AppendText(end, cString("\n"))
+        *end = 0
+        logLine(line)
+    }
+}
+
+fn logNoAnswer() void {
+    // SAFETY: the fixed message fits in the 128-byte log buffer.
+    unsafe {
+        const line = logText()
+        const end = protocol.AppendText(
+            line, cString("sinty-matrixd: the controller did not answer after flashing\n")
+        )
+        *end = 0
+        logLine(line)
+    }
 }
 
 fn askCurrent(

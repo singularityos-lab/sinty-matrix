@@ -93,6 +93,7 @@ extern c fn Initialize(board *const BoardRegisters) void as sinty_matrix_firmwar
         startClocks(registers)
         startDisplay(registers)
         startSerial(registers)
+        prepareDisplay()
         startTick(registers)
     }
 }

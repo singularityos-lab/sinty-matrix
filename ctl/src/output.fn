@@ -1,0 +1,56 @@
+package sinty.matrix.ctl
+
+import sinty.matrix.protocol
+
+fn ctlUsage() i32 {
+    // SAFETY: all usage lines are terminated string literals.
+    unsafe {
+        ctlPuts(cString("usage: sinty-matrixctl info\n"))
+        ctlPuts(cString("       sinty-matrixctl clear\n"))
+        ctlPuts(cString("       sinty-matrixctl brightness 0-7\n"))
+        ctlPuts(cString("       sinty-matrixctl fill 0-7\n"))
+        ctlPuts(cString("       sinty-matrixctl levels\n"))
+        ctlPuts(cString("       sinty-matrixctl demo [seconds]\n"))
+    }
+    2
+}
+
+fn ctlError(message *const u8) i32 {
+    // SAFETY: all error messages are terminated strings.
+    unsafe {
+        ctlPuts(cString("sinty-matrixctl: "))
+        ctlPuts(message)
+        ctlPuts(cString("\n"))
+    }
+    1
+}
+
+fn showInfo(output *u8, info protocol.MatrixInfo) void {
+    // SAFETY: the caller provides the 1024-byte pixel buffer as scratch space.
+    unsafe {
+        var end = protocol.AppendDecimal(output, u32.From(info.Width))
+        end = protocol.AppendText(end, cString("x"))
+        end = protocol.AppendDecimal(end, u32.From(info.Height))
+        end = protocol.AppendText(end, cString(", "))
+        end = protocol.AppendDecimal(end, u32.From(info.Levels))
+        end = protocol.AppendText(end, cString(" levels, protocol "))
+        end = protocol.AppendDecimal(end, u32.From(info.Protocol))
+        end = protocol.AppendText(end, cString(", firmware "))
+        end = protocol.AppendDecimal(end, u32.From(info.Firmware))
+        end = protocol.AppendText(end, cString("\n"))
+        *end = 0
+        ctlPuts(output)
+    }
+}
+
+fn commandIs(argv *const u8, expected *const u8) bool {
+    // SAFETY: both command strings are terminated.
+    unsafe {
+        var index usize = 0
+        while *(argv + index) == *(expected + index) {
+            if *(argv + index) == 0 return true
+            index += 1
+        }
+    }
+    false
+}

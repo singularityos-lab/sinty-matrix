@@ -1,0 +1,35 @@
+package sinty.matrix.protocol
+
+fn AppendText(output *u8, text *const u8) *u8 {
+    // SAFETY: text is terminated and the output has room for its bytes.
+    unsafe {
+        var index usize = 0
+        while *(text + index) != 0 {
+            *(output + index) = *(text + index)
+            index += 1
+        }
+        return output + index
+    }
+}
+
+fn AppendDecimal(output *u8, value u32) *u8 {
+    // SAFETY: the output has room for up to ten decimal digits.
+    unsafe {
+        var width usize = 1
+        var divisor u32 = 1
+        while value / divisor >= 10 {
+            divisor *= 10
+            width += 1
+        }
+        var rest = value
+        var index usize = 0
+        while index < width {
+            const digit = u8.From(rest / divisor) else error { return output }
+            *(output + index) = 48 + digit
+            rest %= divisor
+            divisor /= 10
+            index += 1
+        }
+        return output + width
+    }
+}

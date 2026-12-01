@@ -2,7 +2,6 @@
 #include "sinty_matrix_ctl.h"
 
 #include <stdio.h>
-#include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/uio.h>
@@ -37,39 +36,15 @@ int32_t sinty_matrix_ctl_receive(int32_t fd, uint8_t *buffer)
     return (int32_t) recv(fd, buffer, 64, 0);
 }
 
-void sinty_matrix_ctl_show(uint8_t width, uint8_t height, uint8_t levels, uint8_t version,
-    uint16_t firmware)
+void sinty_matrix_ctl_puts(const uint8_t *text)
 {
-    printf("%ux%u, %u levels, protocol %u, firmware %u\n", (unsigned) width, (unsigned) height,
-        (unsigned) levels, (unsigned) version, (unsigned) firmware);
+    fputs((const char *) text, stdout);
 }
 
-int32_t sinty_matrix_ctl_error(const uint8_t *message)
+void sinty_matrix_ctl_sleep(int32_t nanoseconds)
 {
-    printf("sinty-matrixctl: %s\n", (const char *) message);
-    return 1;
-}
-
-int32_t sinty_matrix_ctl_usage(void)
-{
-    puts("usage: sinty-matrixctl info\n"
-         "       sinty-matrixctl clear\n"
-         "       sinty-matrixctl brightness 0-7\n"
-         "       sinty-matrixctl fill 0-7\n"
-         "       sinty-matrixctl levels\n"
-         "       sinty-matrixctl demo [seconds]");
-    return 2;
-}
-
-void sinty_matrix_ctl_sleep(void)
-{
-    const struct timespec time = { .tv_nsec = 40000000 };
+    const struct timespec time = { .tv_nsec = nanoseconds };
     nanosleep(&time, NULL);
-}
-
-int32_t sinty_matrix_ctl_compare(const uint8_t *left, const uint8_t *right)
-{
-    return strcmp((const char *) left, (const char *) right);
 }
 
 int main(int argc, char **argv)

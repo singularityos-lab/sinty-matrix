@@ -5,17 +5,8 @@ import sinty.matrix.protocol
 extern c fn ctlOpen() i32 as sinty_matrix_ctl_open
 extern c fn ctlSend(fd i32, kind u8, payload *const u8, count usize) bool as sinty_matrix_ctl_send
 extern c fn ctlReceive(fd i32, buffer *u8) i32 as sinty_matrix_ctl_receive
-extern c fn ctlShow(
-    width u8,
-    height u8,
-    levels u8,
-    version u8,
-    firmware u16
-) void as sinty_matrix_ctl_show
-extern c fn ctlError(message *const u8) i32 as sinty_matrix_ctl_error
-extern c fn ctlUsage() i32 as sinty_matrix_ctl_usage
-extern c fn ctlSleep() void as sinty_matrix_ctl_sleep
-extern c fn ctlEqual(left *const u8, right *const u8) i32 as sinty_matrix_ctl_compare
+extern c fn ctlPuts(text *const u8) void as sinty_matrix_ctl_puts
+extern c fn ctlSleep(nanoseconds i32) void as sinty_matrix_ctl_sleep
 
 extern c fn Run(
     command *const u8,
@@ -59,17 +50,17 @@ fn dispatch(
 ) i32 {
     // SAFETY: the input is an argv string and constants are terminated.
     unsafe {
-        if ctlEqual(command, cString("info")) == 0 {
-            ctlShow(info.Width, info.Height, info.Levels, info.Protocol, info.Firmware)
+        if commandIs(command, cString("info")) {
+            showInfo(pixels, info)
             return 0
         }
-        if ctlEqual(command, cString("clear")) == 0 return send(fd, 18, pixels, 0)
-        if ctlEqual(command, cString("brightness")) == 0 return brightness(fd, argument, pixels)
-        if ctlEqual(command, cString("fill")) == 0 {
+        if commandIs(command, cString("clear")) return send(fd, 18, pixels, 0)
+        if commandIs(command, cString("brightness")) return brightness(fd, argument, pixels)
+        if commandIs(command, cString("fill")) {
             return fill(fd, argument, pixels, pixelCount(info))
         }
-        if ctlEqual(command, cString("levels")) == 0 return levels(fd, pixels, info)
-        if ctlEqual(command, cString("demo")) == 0 return demo(fd, argument, pixels, info)
+        if commandIs(command, cString("levels")) return levels(fd, pixels, info)
+        if commandIs(command, cString("demo")) return demo(fd, argument, pixels, info)
     }
     ctlUsage()
 }
@@ -127,7 +118,7 @@ fn demo(fd i32, argument *const u8, pixels *u8, info protocol.MatrixInfo) i32 {
                 writePattern(pixels, info, true, usize.From(step))
                 const result = send(fd, 16, pixels, pixelCount(info))
                 if result != 0 return result
-                ctlSleep()
+                ctlSleep(40000000)
                 step += 1
             }
         }
