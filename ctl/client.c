@@ -2,21 +2,24 @@
 #include "sinty_matrix_ctl.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
-int32_t sinty_matrix_ctl_open(void)
+int32_t sinty_matrix_ctl_open(const uint8_t *path)
 {
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    const size_t length = strlen((const char *) path);
+    if (length >= sizeof(address.sun_path))
+        return -2;
+    memcpy(address.sun_path, path, length + 1);
+
     const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
-    const struct sockaddr_un address = {
-        .sun_family = AF_UNIX,
-        .sun_path = "/run/sinty-matrix/socket",
-    };
     if (connect(fd, (const struct sockaddr *) &address, sizeof(address)) < 0) {
         close(fd);
         return -2;

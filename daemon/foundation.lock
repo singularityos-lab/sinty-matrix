@@ -2,6 +2,6 @@ format foundation.lock/v1
 root sinty.matrix.daemon 0.1.0
 target linux
 native c sinty_matrix_daemon - sha256:dcd768456e4fb0c3caf34770be8b413a69d9472c38f63ef5073d2fa26e718a01
-foreign c sinty_matrix_daemon_native 0.1.0 path native abi c/v1 sha256:3dc5c62e7ab84667750227bffac5d6a4f44b177fc86a03f603ab0e6e6aad6e17
+foreign c sinty_matrix_daemon_native 0.1.0 path native abi c/v1 sha256:ba5943240c4e71db622d0f4579a75a975a9366fb1898b1cad7d3258e2537868a
 package sinty.matrix.protocol 0.1.0 sha256:a9376c9d31a43c71e9a27b42d772c2571eeb0ea5e676242010870043c02fca9a path ../proto
 edge sinty.matrix.daemon sinty.matrix.protocol

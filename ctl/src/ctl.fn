@@ -2,7 +2,7 @@ package sinty.matrix.ctl
 
 import sinty.matrix.protocol
 
-extern c fn ctlOpen() i32 as sinty_matrix_ctl_open
+extern c fn ctlOpen(path *const u8) i32 as sinty_matrix_ctl_open
 extern c fn ctlSend(fd i32, kind u8, payload *const u8, count usize) bool as sinty_matrix_ctl_send
 extern c fn ctlReceive(fd i32, buffer *u8) i32 as sinty_matrix_ctl_receive
 extern c fn ctlPuts(text *const u8) void as sinty_matrix_ctl_puts
@@ -17,7 +17,7 @@ extern c fn Run(
     // SAFETY: the C entry point owns argv and both buffers throughout execution.
     unsafe {
         if isNull(command) return ctlUsage()
-        const fd = ctlOpen()
+        const fd = ctlOpen(cString("/run/sinty-matrix/socket"))
         if fd == -1 return ctlError(cString("socket"))
         if fd == -2 {
             const message = cString(

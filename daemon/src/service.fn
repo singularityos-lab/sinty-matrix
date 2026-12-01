@@ -10,8 +10,21 @@ struct SocketDevice {
     Online bool
 }
 
-extern c fn socketOpen(group u32, known bool) i32 as sinty_matrix_socket_open
-extern c fn socketPoll(listener i32, serial i32, clients usize) i32 as sinty_matrix_socket_poll
+extern c fn socketOpen(
+    directory *const u8,
+    path *const u8,
+    group u32,
+    known bool,
+    mode u32,
+    backlog i32
+) i32 as sinty_matrix_socket_open
+extern c fn socketPoll(
+    listener i32,
+    serial i32,
+    clients usize,
+    accepting bool,
+    waitMs i32
+) i32 as sinty_matrix_socket_poll
 extern c fn socketReady(index usize) bool as sinty_matrix_socket_ready
 extern c fn socketFd(index usize) i32 as sinty_matrix_socket_fd
 extern c fn socketAccept(listener i32, index usize) bool as sinty_matrix_socket_accept
@@ -27,12 +40,13 @@ extern c fn socketReply(
 
 extern c fn Serve(&device SocketDevice, group u32, groupKnown bool) i32
 as sinty_matrix_daemon_serve {
-    const listener = socketOpen(group, groupKnown)
+    const listener = openListener(group, groupKnown)
     if listener < 0 return listener
     const serial = device.Display.Fd
+    const limit usize = 16
     var clients usize = 0
     while true {
-        const ready = socketPoll(listener, serial, clients)
+        const ready = socketPoll(listener, serial, clients, clients < limit, 5000)
         if ready < 0 continue
         if ready == 0 {
             if device.Online { Refresh(&device.Display) }
@@ -40,11 +54,20 @@ as sinty_matrix_daemon_serve {
         }
         drainReady(&device, serial)
         clients = serveClients(&device, clients)
-        if socketReady(0) && clients < 16 && socketAccept(listener, clients + 2) {
+        if socketReady(0) && clients < limit && socketAccept(listener, clients + 2) {
             clients += 1
         }
     }
     0
+}
+
+fn openListener(group u32, known bool) i32 {
+    const mode u32 = 432 // 0660
+    // SAFETY: the two paths are terminated and the socket path fits sockaddr_un.
+    unsafe {
+        return socketOpen(cString("/run/sinty-matrix"), cString("/run/sinty-matrix/socket"),
+            group, known, mode, 8)
+    }
 }
 
 fn drainReady(&device SocketDevice, serial i32) void {

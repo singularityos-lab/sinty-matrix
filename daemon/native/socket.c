@@ -2,28 +2,32 @@
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
-static const char socket_path[] = "/run/sinty-matrix/socket";
 static struct pollfd descriptors[18];
 static uint8_t input[256];
 
-int32_t sinty_matrix_socket_open(uint32_t group, bool group_known)
+int32_t sinty_matrix_socket_open(const uint8_t *directory, const uint8_t *path,
+    uint32_t group, bool group_known, uint32_t mode, int32_t backlog)
 {
-    mkdir("/run/sinty-matrix", 0755);
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    const char *socket_path = (const char *) path;
+    const size_t length = strlen(socket_path);
+    if (length >= sizeof(address.sun_path))
+        return -2;
+
+    mkdir((const char *) directory, 0755);
     unlink(socket_path);
     const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return -1;
 
-    const struct sockaddr_un address = {
-        .sun_family = AF_UNIX,
-        .sun_path = "/run/sinty-matrix/socket",
-    };
+    memcpy(address.sun_path, socket_path, length + 1);
     if (bind(fd, (const struct sockaddr *) &address, sizeof(address)) < 0) {
         close(fd);
         return -2;
@@ -32,19 +36,20 @@ int32_t sinty_matrix_socket_open(uint32_t group, bool group_known)
         const int owner = chown(socket_path, 0, group);
         (void) owner;
     }
-    chmod(socket_path, 0660);
-    if (listen(fd, 8) < 0) {
+    chmod(socket_path, mode);
+    if (listen(fd, backlog) < 0) {
         close(fd);
         return -3;
     }
     return fd;
 }
 
-int32_t sinty_matrix_socket_poll(int32_t listener, int32_t serial, size_t clients)
+int32_t sinty_matrix_socket_poll(int32_t listener, int32_t serial, size_t clients,
+    bool accepting, int32_t timeout)
 {
-    descriptors[0] = (struct pollfd) { .fd = listener, .events = clients < 16 ? POLLIN : 0 };
+    descriptors[0] = (struct pollfd) { .fd = listener, .events = accepting ? POLLIN : 0 };
     descriptors[1] = (struct pollfd) { .fd = serial, .events = POLLIN };
-    return poll(descriptors, clients + 2, 5000);
+    return poll(descriptors, clients + 2, timeout);
 }
 
 bool sinty_matrix_socket_ready(size_t index)
