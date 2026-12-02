@@ -11,13 +11,13 @@ firmware_sdk = $(BUILD_DIR)/firmware-sdk
 daemon_archive = $(daemon_sdk)/lib/libsinty_matrix_daemon.a
 client_archive = $(client_sdk)/lib/libsinty_matrix_ctl.a
 firmware_archive = $(firmware_sdk)/lib/libsinty_matrix_firmware.a
-board = firmware/uno-q
+board = uno-q
 
 protocol_sources = proto/foundation.package proto/foundation.lock $(wildcard proto/src/*.fn)
 daemon_sources = daemon/foundation.package daemon/foundation.lock \
 	$(wildcard daemon/src/*.fn daemon/native/*.c daemon/native/*.h)
 client_sources = ctl/foundation.package ctl/foundation.lock $(wildcard ctl/src/*.fn)
-firmware_sources = $(board)/foundation.package $(board)/foundation.lock $(wildcard $(board)/src/*.fn)
+firmware_sources = $(board)/foundation.package $(board)/foundation.freestanding.lock $(wildcard $(board)/src/*.fn)
 board_sources = $(wildcard $(board)/*.c $(board)/*.h) $(board)/link.ld $(board)/build-image.sh
 
 .PHONY: all install firmware test
@@ -37,8 +37,16 @@ $(client_archive) $(client_sdk)/include/sinty_matrix_ctl.h &: $(client_sources) 
 	FOUNDATION_C_COMPILER="$(CC)" FOUNDATION_ARCHIVER="$(AR)" \
 		"$(FOUNDATION_SELFHOST)" build-library "$(abspath ctl)" -o "$(client_sdk)" --kind static --backend c
 
-$(firmware_archive) $(firmware_sdk)/include/sinty_matrix_firmware.h &: $(firmware_sources) $(protocol_sources) | $(BUILD_DIR)
-	"$(FOUNDATION)" build-library "$(abspath $(board))" -o "$(firmware_sdk)" --kind static \
+$(firmware_archive) $(firmware_sdk)/include/sinty_matrix_firmware.h &: $(firmware_sources) $(protocol_sources) Makefile | $(BUILD_DIR)
+	set -e; work=$$(mktemp -d "$(abspath $(BUILD_DIR))/firmware-project.XXXXXX"); \
+	trap 'rm -r -- "$$work"' EXIT; \
+	mkdir -p "$$work/uno-q/src" "$$work/proto/src"; \
+	cp $(board)/foundation.package "$$work/uno-q/"; \
+	cp $(board)/foundation.freestanding.lock "$$work/uno-q/foundation.lock"; \
+	cp $(board)/src/*.fn "$$work/uno-q/src/"; \
+	cp proto/foundation.package proto/foundation.lock "$$work/proto/"; \
+	cp proto/src/*.fn "$$work/proto/src/"; \
+	"$(FOUNDATION)" build-library "$$work/uno-q" -o "$(firmware_sdk)" --kind static \
 		--target freestanding --triple thumbv8m.main-none-eabi --cpu cortex-m33 --cc "$(CLANG)" --backend llvm
 
 $(BUILD_DIR)/sinty-matrixd: daemon/main.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h $(board)/version.h

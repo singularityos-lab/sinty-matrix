@@ -6,4 +6,4 @@ fcs standard
 source src
 native_library c
 native_name sinty_matrix_firmware
-dependency sinty.matrix.protocol 0.1.0 path ../../proto
+dependency sinty.matrix.protocol 0.1.0 path ../proto

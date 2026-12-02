@@ -18,12 +18,12 @@ writing anything, erases and programs the flash, reads it back and restarts the
 controller. A flash that keeps failing stops after three attempts and tries again
 on the next boot; every step it reports goes to the kernel log.
 
-The firmware in `firmware/uno-q` is a small bare-metal program. It scans the 104
+The firmware in `uno-q` is a small bare-metal program. It scans the 104
 charlieplexed LEDs at 100 Hz with 8 brightness levels and shows the last frame it
 received.
 
 Session programs connect to `/run/sinty-matrix/socket` (group `singularity-session`)
-and send the same packets as the serial protocol in `proto/proto.zig`, without the
+and send the same packets as the serial protocol in `proto/src/protocol.fn`, without the
 framing: a hello gets the matrix size, levels and firmware version back, then frames,
 a brightness cap or a clear. The service sends the last frame again every few
 seconds, so a controller reset never leaves the matrix dark.
@@ -51,6 +51,9 @@ board before its profile is installed.
 `fill 0-7`, `levels` and `demo [seconds]`.
 
 ## Build
+
+The root `foundation.workspace` lists the packages. `make firmware` builds UNO Q
+with its freestanding lock file.
 
 Build with Foundation SDK 1.0.1, a Linux C toolchain, and Clang with the ARM
 backend, LLD and llvm-objcopy for the Cortex-M33 image.
