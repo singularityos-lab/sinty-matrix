@@ -19,3 +19,13 @@ _Noreturn void fdn_hook_panic(fdn_string message, const fdn_panic_location *loca
         __asm__ volatile ("");
     }
 }
+
+// DEVICE-FIX(uno-q): Clang's aligned copies need this on bare metal.
+void __aeabi_memcpy4(void *destination, const void *source, size_t count)
+{
+    unsigned char *out = destination;
+    const unsigned char *in = source;
+    for (size_t index = 0; index < count; ++index) {
+        out[index] = in[index];
+    }
+}

@@ -106,10 +106,10 @@ fn attempts() u32 {
     const size = usize.From(attemptsRead()) else error {
         return 0
     }
-    const text = ProfileText { Data = attemptsText() Count = size }
-    const range = trimAttemptCounter(text)
-    // SAFETY: attempt data belongs to the synchronous filesystem adapter.
+    // SAFETY: The filesystem adapter holds the bytes read by attemptsRead.
     unsafe {
+        const text = ProfileText { Data = attemptsText() Count = size }
+        const range = trimAttemptCounter(text)
         const parsed = protocol.ParseDecimal(text.Data + range.Start, range.End - range.Start)
         return parsed.Value
     }

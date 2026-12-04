@@ -48,11 +48,11 @@ fn haltController(registers FlashRegisters, &memory SwdMemory) i32 {
 }
 
 fn identifyController(link *void) SwdWord {
-    if !SwdReset(link, true) return SwdWord { Status = 5 }
+    if !resetSwd(link, true) return SwdWord { Status = 5 }
     flashPause()
     const first = connectDevice(link)
     if first.Status == 0 return first
-    if !SwdReset(link, false) return SwdWord { Status = 5 }
+    if !resetSwd(link, false) return SwdWord { Status = 5 }
     flashPause()
     connectDevice(link)
 }
@@ -64,7 +64,7 @@ fn haltPrepared(registers FlashRegisters, &memory SwdMemory) i32 {
     if current.Status != 0 return current.Status
     const monitor = SwdMemoryWrite(&memory, registers.DebugMonitor, current.Value | 1)
     if monitor != 0 return monitor
-    if !SwdReset(memory.Pins, false) return 5
+    if !resetSwd(memory.Pins, false) return 5
     flashPause()
     waitForHalt(registers, &memory)
 }
@@ -253,17 +253,17 @@ fn runController(registers FlashRegisters, &memory SwdMemory) i32 {
 }
 
 fn pulseReset(link *void) bool {
-    if !SwdReset(link, true) return false
+    if !resetSwd(link, true) return false
     flashPause()
-    SwdReset(link, false)
+    resetSwd(link, false)
 }
 
 fn restartController(registers FlashRegisters, &memory SwdMemory) void {
     discard SwdMemoryWrite(&memory, registers.Control, 1 << 31)
     if runController(registers, &memory) != 0 {
         const link = memory.Pins
-        discard SwdReset(link, true)
+        discard resetSwd(link, true)
         flashPause()
-        discard SwdReset(link, false)
+        discard resetSwd(link, false)
     }
 }

@@ -18,11 +18,22 @@ extern c fn SwdRequest(ap bool, read bool, address u8) u8 as sinty_matrix_swd_re
 }
 
 extern c fn SwdReset(pins *void, held bool) bool as sinty_matrix_swd_reset {
+    resetSwd(pins, held)
+}
+
+fn resetSwd(pins *void, held bool) bool {
     const level u64 = 0 if held else 4
-    setPins(pins, 4, level)
+    // SAFETY: The caller holds the GPIO line handle through the transfer.
+    unsafe {
+        return setPins(pins, 4, level)
+    }
 }
 
 extern c fn SwdLineReset(pins *void) bool as sinty_matrix_swd_line_reset {
+    resetSwdLine(pins)
+}
+
+fn resetSwdLine(pins *void) bool {
     if !drive(pins, true) return false
     sendBits(pins, 18446744073709551615, 56)
 }
@@ -32,29 +43,38 @@ extern c fn SwdConnect(pins *void, &reply SwdWord) void as sinty_matrix_swd_conn
 }
 
 fn connectDevice(pins *void) SwdWord {
-    if !SwdLineReset(pins) || !sendBits(pins, 59294, 16) {
+    if !resetSwdLine(pins) || !sendBits(pins, 59294, 16) {
         return SwdWord { Status = 5 }
     }
-    if !SwdLineReset(pins) || !sendBits(pins, 0, 8) {
+    if !resetSwdLine(pins) || !sendBits(pins, 0, 8) {
         return SwdWord { Status = 5 }
     }
     readSwd(pins, false, 0)
 }
 
 fn drive(pins *void, output bool) bool {
-    setDirection(pins, 1, output)
+    // SAFETY: The caller holds the GPIO line handle through the transfer.
+    unsafe {
+        return setDirection(pins, 1, output)
+    }
 }
 
 fn putBit(pins *void, bit bool) bool {
     const level u64 = 2 if bit else 0
-    setPins(pins, 3, level) && setPins(pins, 1, 1)
+    // SAFETY: The caller holds the GPIO line handle through the transfer.
+    unsafe {
+        return setPins(pins, 3, level) && setPins(pins, 1, 1)
+    }
 }
 
 fn senseBit(pins *void) i32 {
-    if !setPins(pins, 1, 0) return -1
-    const value = getPin(pins, 1)
-    if value < 0 || !setPins(pins, 1, 1) return -1
-    value
+    // SAFETY: The caller holds the GPIO line handle through the transfer.
+    unsafe {
+        if !setPins(pins, 1, 0) return -1
+        const value = getPin(pins, 1)
+        if value < 0 || !setPins(pins, 1, 1) return -1
+        return value
+    }
 }
 
 fn sendBits(pins *void, data u64, count u32) bool {
@@ -146,6 +166,10 @@ fn validateWord(pins *void, value u32) SwdWord {
 }
 
 extern c fn SwdWrite(pins *void, ap bool, address u8, value u32) i32 as sinty_matrix_swd_write {
+    writeSwd(pins, ap, address, value)
+}
+
+fn writeSwd(pins *void, ap bool, address u8, value u32) i32 {
     var tries u32 = 0
     while tries < 100 {
         const ack = beginTransfer(pins, ap, false, address)

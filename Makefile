@@ -47,7 +47,7 @@ $(firmware_archive) $(firmware_sdk)/include/sinty_matrix_firmware.h &: $(firmwar
 	cp proto/foundation.package proto/foundation.lock "$$work/proto/"; \
 	cp proto/src/*.fn "$$work/proto/src/"; \
 	"$(FOUNDATION)" build-library "$$work/uno-q" -o "$(firmware_sdk)" --kind static \
-		--target freestanding --triple thumbv8m.main-none-eabi --cpu cortex-m33 --cc "$(CLANG)" --backend llvm
+		--target freestanding --triple thumbv8m.main-none-eabi --cpu cortex-m33 --cc "$(CLANG)" --backend c
 
 $(BUILD_DIR)/sinty-matrixd: daemon/main.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h $(board)/version.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -I"$(daemon_sdk)/include" $(LDFLAGS) \
