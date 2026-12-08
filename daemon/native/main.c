@@ -1,5 +1,5 @@
 #include "sinty_matrix_daemon.h"
-#include "../uno-q/version.h"
+#include "../../uno-q/native/version.h"
 
 #include <stddef.h>
 

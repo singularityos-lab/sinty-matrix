@@ -12,6 +12,6 @@ trap 'rm -rf "$work"' EXIT
 "${CLANG:-clang}" --target=thumbv8m.main-none-eabi -mcpu=cortex-m33 -fuse-ld=lld \
     -ffreestanding -fdata-sections -ffunction-sections -nostdlib -Os -std=c11 \
     -I"$sdk/include" -Wl,-T,"$source/link.ld",-e,reset,--gc-sections \
-    "$source/startup.c" "$source/board.c" "$source/display.c" "$source/runtime.c" \
+    "$source/native/startup.c" "$source/native/board.c" "$source/native/display.c" "$source/native/runtime.c" \
     "$archive" -o "$work/uno-q.elf"
 "${OBJCOPY:-llvm-objcopy}" -O binary "$work/uno-q.elf" "$output"

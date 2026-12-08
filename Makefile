@@ -18,7 +18,7 @@ daemon_sources = daemon/foundation.package daemon/foundation.lock \
 	$(wildcard daemon/src/*.fn daemon/native/*.c daemon/native/*.h)
 client_sources = ctl/foundation.package ctl/foundation.lock $(wildcard ctl/src/*.fn)
 firmware_sources = $(board)/foundation.package $(board)/foundation.freestanding.lock $(wildcard $(board)/src/*.fn)
-board_sources = $(wildcard $(board)/*.c $(board)/*.h) $(board)/link.ld $(board)/build-image.sh
+board_sources = $(wildcard $(board)/native/*.c $(board)/native/*.h) $(board)/link.ld $(board)/build-image.sh
 
 .PHONY: all install firmware test
 
@@ -49,11 +49,11 @@ $(firmware_archive) $(firmware_sdk)/include/sinty_matrix_firmware.h &: $(firmwar
 	"$(FOUNDATION)" build-library "$$work/uno-q" -o "$(firmware_sdk)" --kind static \
 		--target freestanding --triple thumbv8m.main-none-eabi --cpu cortex-m33 --cc "$(CLANG)" --backend c
 
-$(BUILD_DIR)/sinty-matrixd: daemon/main.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h $(board)/version.h
+$(BUILD_DIR)/sinty-matrixd: daemon/native/main.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h $(board)/native/version.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -I"$(daemon_sdk)/include" $(LDFLAGS) \
 		-o "$@" "$<" "$(daemon_archive)" $(LDLIBS)
 
-$(BUILD_DIR)/sinty-matrixctl: ctl/client.c $(client_archive) $(client_sdk)/include/sinty_matrix_ctl.h
+$(BUILD_DIR)/sinty-matrixctl: ctl/native/client.c $(client_archive) $(client_sdk)/include/sinty_matrix_ctl.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -I"$(client_sdk)/include" $(LDFLAGS) \
 		-o "$@" "$<" "$(client_archive)" $(LDLIBS)
 
@@ -70,10 +70,10 @@ test: $(BUILD_DIR)/test-daemon $(BUILD_DIR)/test-gpio $(BUILD_DIR)/test-simulato
 	"$(BUILD_DIR)/test-gpio"
 	"$(BUILD_DIR)/test-simulator"
 
-$(BUILD_DIR)/test-gpio: tests/gpio.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h daemon/native/swd.h
+$(BUILD_DIR)/test-gpio: tests/native/gpio.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h daemon/native/swd.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -std=c11 -I"$(daemon_sdk)/include" -Idaemon/native $(LDFLAGS) \
 		-Wl,--wrap=ioctl -o "$@" "$<" "$(daemon_archive)" $(LDLIBS)
 
-$(BUILD_DIR)/test-%: tests/%.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h daemon/native/swd.h
+$(BUILD_DIR)/test-%: tests/native/%.c $(daemon_archive) $(daemon_sdk)/include/sinty_matrix_daemon.h daemon/native/swd.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -std=c11 -I"$(daemon_sdk)/include" -Idaemon/native $(LDFLAGS) \
 		-o "$@" "$<" "$(daemon_archive)" $(LDLIBS)
